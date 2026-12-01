@@ -179,10 +179,10 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue';
+import { ref, reactive, watch } from 'vue';
 import { api, setStoredToken } from '../../services/apiClient';
 
-defineProps<{
+const props = defineProps<{
   show: boolean;
 }>();
 
@@ -275,8 +275,13 @@ async function handleSubmit() {
   }
 }
 
-onMounted(async () => {
-  await checkSystemStatus();
-  await fetchCaptcha();
-});
+watch(
+  () => props.show,
+  async (visible) => {
+    if (visible) {
+      await Promise.all([checkSystemStatus(), fetchCaptcha()]);
+    }
+  },
+  { immediate: true }
+);
 </script>

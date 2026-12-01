@@ -68,6 +68,25 @@ async function run() {
       try { fs.unlinkSync(tempD1Out); } catch {}
     }
   }
+
+  // 5. 测试 Workers 路由集成 (/bootstrap, SSE sync-stream, 批量已读删除与 Graph $batch)
+  const tempApiOut = path.resolve('tests/.temp_api_routes_test.mjs');
+  try {
+    await esbuild.build({
+      entryPoints: ['tests/api_routes_flow.test.ts'],
+      bundle: true,
+      platform: 'node',
+      format: 'esm',
+      outfile: tempApiOut,
+      logLevel: 'error',
+    });
+
+    await import('file://' + tempApiOut);
+  } finally {
+    if (fs.existsSync(tempApiOut)) {
+      try { fs.unlinkSync(tempApiOut); } catch {}
+    }
+  }
 }
 
 run().catch((err) => {

@@ -58,6 +58,17 @@ function runTests() {
     }
   }
 
+  // 性能防护测试：超大 200KB 广告 HTML 不可触发正则回溯烧穿 Workers 10ms CPU
+  const hugeHtml = `<div>${'<span class="promo" data-x="abcdefg">Newsletter item </span>'.repeat(3500)}</div>`;
+  const t0 = performance.now();
+  const hugeRes = extractVerificationCode('Weekly Digest Newsletter', 'Check out our latest updates', hugeHtml);
+  const elapsedMs = performance.now() - t0;
+  if (hugeRes !== undefined || elapsedMs > 20) {
+    console.error(`✘ [FAIL] Huge HTML CPU guard failed: result=${hugeRes}, elapsed=${elapsedMs.toFixed(2)}ms`);
+    process.exit(1);
+  }
+  console.log(`✔ [PASS] Huge 200KB HTML CPU guard passed in ${elapsedMs.toFixed(2)}ms`);
+
   console.log(`\nTests finished: ${passed}/${cases.length} passed.`);
   if (passed !== cases.length) {
     process.exit(1);

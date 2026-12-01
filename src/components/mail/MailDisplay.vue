@@ -88,9 +88,16 @@
     <!-- 邮件正文沙箱渲染区 -->
     <div class="flex-1 p-2 overflow-hidden relative">
       <template v-if="email">
-        <!-- 1. HTML 沙箱视图 -->
+        <!-- 1. HTML 沙箱视图 (正文按需懒加载中展示骨架提示) -->
+        <div
+          v-if="activeView === 'html' && loadingBody && !email.body_html"
+          class="w-full h-full flex flex-col items-center justify-center bg-zinc-50 dark:bg-zinc-900/60 rounded text-xs text-zinc-500 space-y-2"
+        >
+          <span class="w-5 h-5 border-2 border-blue-500/30 border-t-blue-600 rounded-full animate-spin"></span>
+          <span>正在按需加载完整邮件正文...</span>
+        </div>
         <iframe
-          v-if="activeView === 'html'"
+          v-else-if="activeView === 'html'"
           ref="sandboxFrame"
           class="w-full h-full border-0 bg-white rounded"
           sandbox="allow-same-origin"
@@ -145,7 +152,7 @@ import { ref, computed } from 'vue';
 import DOMPurify from 'dompurify';
 import type { StoredEmail } from '../../db';
 
-const props = defineProps<{ email?: StoredEmail | null }>();
+const props = defineProps<{ email?: StoredEmail | null; loadingBody?: boolean }>();
 defineEmits<{
   (e: 'toggle-read', email: StoredEmail): void;
   (e: 'delete', id: string): void;

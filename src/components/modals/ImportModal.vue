@@ -295,68 +295,120 @@ async function submitImport() {
 
   let importedCount = 0;
   const now = Date.now();
-  const CHUNK_SIZE = 50; // 分批大小，避免 Worker 超时与浏览器卡顿
+  const CHUNK_SIZE = 200; // 单批 200 条提交减少 4 倍 Worker 请求，后端 D1 内部自动按 50 条安全分块 batch
   const total = items.length;
+  const hasToken = Boolean(getStoredToken());
 
   try {
     for (let i = 0; i < total; i += CHUNK_SIZE) {
       const chunk = items.slice(i, i + CHUNK_SIZE);
 
-      // 1. 本地 IndexedDB 批量更新/插入
-      for (const item of chunk) {
-        const existing = await db.accounts.get(item.email);
+      if (hasToken) {
+        // 已登录模式：根据去重策略过滤后提交远端，并用服务端返回的权威账号记录直接回写本地（省去导入后二次全量 sync）
+        const existingAll = await db.accounts.toArray();
+        const existingByEmail = new Map<string, OutlookAccount>();
+        for (const ex of existingAll) {
+          existingByEmail.set(ex.email.toLowerCase(), ex);
+        }
 
-        if (existing) {
-          if (dedupStrategy.value === 'skip') {
+        const payloadAccounts: Array<{
+          email: string;
+          password?: string;
+          refresh_token: string;
+          client_id?: string;
+          tags: string[];
+        }> = [];
+
+        for (const item of chunk) {
+          const existing = existingByEmail.get(item.email.toLowerCase());
+          if (existing && dedupStrategy.value === 'skip') {
             continue;
           }
+          const mergedTags = existing
+            ? (dedupStrategy.value === 'merge_tags'
+              ? Array.from(new Set([...(existing.tags || []), ...extraTags]))
+              : (extraTags.length ? extraTags : existing.tags))
+            : extraTags;
 
-          const mergedTags = Array.from(new Set([...(existing.tags || []), ...extraTags]));
-          const updateData: Partial<OutlookAccount> = {
-            refresh_token: item.refresh_token,
-            client_id: item.client_id || existing.client_id,
-            status: 'idle',
-            dead_reason: undefined,
-            tags: dedupStrategy.value === 'merge_tags' ? mergedTags : (extraTags.length ? extraTags : existing.tags),
-          };
-
-          if (item.password) {
-            updateData.password = item.password;
-          }
-
-          await db.accounts.update(existing.id, updateData);
-          importedCount++;
-        } else {
-          const newAccount: OutlookAccount = {
-            id: item.email,
+          payloadAccounts.push({
             email: item.email,
-            password: item.password,
+            password: item.password || existing?.password,
             refresh_token: item.refresh_token,
-            client_id: item.client_id || selectedClientId.value,
-            status: 'idle',
-            tags: extraTags,
-            created_at: now,
-          };
-
-          await db.accounts.add(newAccount);
-          importedCount++;
+            client_id: item.client_id || existing?.client_id || selectedClientId.value,
+            tags: mergedTags,
+          });
         }
-      }
 
-      // 2. 远端 D1 数据库分批提交 (每批 50 条)
-      if (getStoredToken()) {
-        try {
-          await api.post('/api/accounts/import', {
-            accounts: chunk.map(item => ({
+        if (payloadAccounts.length > 0) {
+          const res = await api.post('/api/accounts/import', { accounts: payloadAccounts });
+          const returnedAccounts: any[] = Array.isArray(res.accounts) ? res.accounts : [];
+          if (returnedAccounts.length > 0) {
+            const toPut: OutlookAccount[] = returnedAccounts.map((acc: any) => {
+              const prev = existingByEmail.get(String(acc.email || '').toLowerCase());
+              return {
+                id: acc.id,
+                email: acc.email,
+                password: acc.password ?? prev?.password,
+                refresh_token: acc.refresh_token,
+                client_id: acc.client_id ?? prev?.client_id,
+                status: (acc.status || 'idle') as OutlookAccount['status'],
+                dead_reason: undefined,
+                rate_limit_until: undefined,
+                last_checked_at: prev?.last_checked_at,
+                last_email_received_at: prev?.last_email_received_at,
+                unread_count: prev?.unread_count || 0,
+                latest_code: prev?.latest_code,
+                latest_code_time: prev?.latest_code_time,
+                tags: acc.tags ? (typeof acc.tags === 'string' ? JSON.parse(acc.tags) : acc.tags) : [],
+                created_at: acc.created_at || now,
+              };
+            });
+            await db.accounts.bulkPut(toPut);
+            importedCount += toPut.length;
+          } else {
+            importedCount += Number(res.count || payloadAccounts.length);
+          }
+        }
+      } else {
+        // 未登录离线模式：直接写入本地 IndexedDB
+        for (const item of chunk) {
+          const existing = await db.accounts.get(item.email);
+
+          if (existing) {
+            if (dedupStrategy.value === 'skip') {
+              continue;
+            }
+
+            const mergedTags = Array.from(new Set([...(existing.tags || []), ...extraTags]));
+            const updateData: Partial<OutlookAccount> = {
+              refresh_token: item.refresh_token,
+              client_id: item.client_id || existing.client_id,
+              status: 'idle',
+              dead_reason: undefined,
+              tags: dedupStrategy.value === 'merge_tags' ? mergedTags : (extraTags.length ? extraTags : existing.tags),
+            };
+
+            if (item.password) {
+              updateData.password = item.password;
+            }
+
+            await db.accounts.update(existing.id, updateData);
+            importedCount++;
+          } else {
+            const newAccount: OutlookAccount = {
+              id: item.email,
               email: item.email,
               password: item.password,
               refresh_token: item.refresh_token,
               client_id: item.client_id || selectedClientId.value,
+              status: 'idle',
               tags: extraTags,
-            })),
-          });
-        } catch (err) {
-          console.error('Remote chunk import failed:', err);
+              created_at: now,
+            };
+
+            await db.accounts.add(newAccount);
+            importedCount++;
+          }
         }
       }
 

@@ -7,6 +7,26 @@ const JWT_DEFAULT_SECRET = 'CF_OUTLOOK_JWT_SESSION_SECRET_KEY_V1';
 const JWT_TTL_MS = 7 * 24 * 60 * 60 * 1000; // 7 天有效期
 const PBKDF2_ITERATIONS = 100000;
 
+// 模块级 HMAC CryptoKey 缓存，避免每次请求重复 importKey 浪费 Workers CPU
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function getJwtHmacKey(secret: string): Promise<CryptoKey> {
+  let cached = hmacKeyCache.get(secret);
+  if (!cached) {
+    cached = crypto.subtle.importKey(
+      'raw',
+      textEncoder.encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['sign', 'verify']
+    );
+    hmacKeyCache.set(secret, cached);
+  }
+  return cached;
+}
+
 export interface JwtUserPayload {
   sub: string;           // 用户唯一 ID
   username: string;      // 用户名
@@ -19,10 +39,9 @@ export async function hashPassword(password: string): Promise<string> {
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const saltHex = Array.from(salt).map(b => b.toString(16).padStart(2, '0')).join('');
 
-  const enc = new TextEncoder();
   const passwordKey = await crypto.subtle.importKey(
     'raw',
-    enc.encode(password),
+    textEncoder.encode(password),
     { name: 'PBKDF2' },
     false,
     ['deriveBits']
@@ -63,10 +82,9 @@ export async function verifyPassword(password: string, storedHash: string): Prom
   // hex to Uint8Array
   const salt = new Uint8Array(saltHex.match(/.{1,2}/g)?.map(byte => parseInt(byte, 16)) || []);
 
-  const enc = new TextEncoder();
   const passwordKey = await crypto.subtle.importKey(
     'raw',
-    enc.encode(password),
+    textEncoder.encode(password),
     { name: 'PBKDF2' },
     false,
     ['deriveBits']
@@ -104,16 +122,8 @@ export async function createJwtToken(user: { id: string; username: string; role:
   const b64Payload = base64UrlEncode(JSON.stringify(payload));
   const content = `${b64Header}.${b64Payload}`;
 
-  const enc = new TextEncoder();
-  const key = await crypto.subtle.importKey(
-    'raw',
-    enc.encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  const signature = await crypto.subtle.sign('HMAC', key, enc.encode(content));
+  const key = await getJwtHmacKey(secret);
+  const signature = await crypto.subtle.sign('HMAC', key, textEncoder.encode(content));
   const b64Signature = base64UrlEncode(String.fromCharCode(...new Uint8Array(signature)));
 
   return `${content}.${b64Signature}`;
@@ -129,14 +139,7 @@ export async function verifyJwtToken(token: string, secret = JWT_DEFAULT_SECRET)
   const content = `${b64Header}.${b64Payload}`;
 
   try {
-    const enc = new TextEncoder();
-    const key = await crypto.subtle.importKey(
-      'raw',
-      enc.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
+    const key = await getJwtHmacKey(secret);
 
     // base64url decode signature
     const sigStr = base64UrlDecode(b64Signature);
@@ -145,7 +148,7 @@ export async function verifyJwtToken(token: string, secret = JWT_DEFAULT_SECRET)
       sigBytes[i] = sigStr.charCodeAt(i);
     }
 
-    const isValid = await crypto.subtle.verify('HMAC', key, sigBytes, enc.encode(content));
+    const isValid = await crypto.subtle.verify('HMAC', key, sigBytes, textEncoder.encode(content));
     if (!isValid) return null;
 
     const payloadJson = base64UrlDecode(b64Payload);
@@ -172,8 +175,7 @@ export async function getUserFromRequest(request: Request, secret = JWT_DEFAULT_
 }
 
 function base64UrlEncode(str: string): string {
-  const enc = new TextEncoder();
-  const bytes = enc.encode(str);
+  const bytes = textEncoder.encode(str);
   let binary = '';
   for (let i = 0; i < bytes.byteLength; i++) {
     binary += String.fromCharCode(bytes[i]);
@@ -194,6 +196,5 @@ function base64UrlDecode(str: string): string {
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
-  const dec = new TextDecoder();
-  return dec.decode(bytes);
+  return textDecoder.decode(bytes);
 }
