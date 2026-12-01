@@ -21,7 +21,6 @@
 
         <!-- 用户登录与权限身份区域 -->
         <template v-if="currentUser">
-          <!-- 用户名与角色 Badge -->
           <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 text-xs font-medium">
             <span class="text-zinc-700 dark:text-zinc-200 font-semibold">{{ currentUser.username }}</span>
             <span
@@ -38,7 +37,6 @@
             </span>
           </div>
 
-          <!-- 管理员控制台入口 (仅管理员可见) -->
           <button
             v-if="currentUser.role === 'admin'"
             @click="showAdminModal = true"
@@ -49,7 +47,6 @@
             <span class="hidden sm:inline">用户管理</span>
           </button>
 
-          <!-- 修改密码 -->
           <button
             @click="showPasswordModal = true"
             class="p-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
@@ -58,7 +55,6 @@
             <span>🔑</span>
           </button>
 
-          <!-- 退出登录 -->
           <button
             @click="handleLogout"
             class="p-1.5 rounded-lg text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
@@ -68,7 +64,6 @@
           </button>
         </template>
 
-        <!-- 未登录状态按钮 -->
         <template v-else>
           <button
             @click="showAuthModal = true"
@@ -80,7 +75,6 @@
 
         <div class="h-4 w-[1px] bg-zinc-200 dark:border-zinc-800 my-auto"></div>
 
-        <!-- 暗黑模式切换 -->
         <button
           @click="toggleDarkMode"
           class="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition text-sm"
@@ -94,7 +88,7 @@
 
     <!-- 三栏主布局工作台 (Shadcn Mail 3-column Layout) -->
     <main class="flex-1 flex overflow-hidden">
-      <!-- 栏 1: 左侧导航栏与账号选择 (Width: 260px) -->
+      <!-- 栏 1: 左侧导航栏与账号选择 -->
       <aside class="w-64 shrink-0 flex flex-col h-full bg-zinc-50/50 dark:bg-zinc-900/30">
         <AccountSwitcher
           :accounts="accounts"
@@ -114,6 +108,7 @@
           :concurrency="concurrency"
           :pollInterval="pollInterval"
           :runningJobs="runningJobs"
+          :syncProgress="syncProgress"
           @update:activeFolder="activeFolder = $event"
           @update:concurrency="handleSetConcurrency"
           @update:pollInterval="handleSetPollInterval"
@@ -127,7 +122,6 @@
 
       <!-- 栏 2 & 3 主展示区 -->
       <template v-if="activeFolder === 'accounts'">
-        <!-- 账号管理专属全宽视图 -->
         <div class="flex-1 h-full overflow-hidden">
           <AccountManager
             :accounts="accounts"
@@ -139,21 +133,28 @@
       </template>
 
       <template v-else>
-        <!-- 栏 2: 中间邮件卡片列表 (Width: 340px) -->
+        <!-- 栏 2: 中间邮件卡片列表 -->
         <section class="w-80 md:w-96 shrink-0 h-full overflow-hidden flex flex-col">
           <MailList
             :emails="displayedEmails"
             :selectedEmail="selectedEmail"
             :isRefreshing="isAccountRefreshing"
+            :isBatchBusy="isBatchBusy"
+            :scopeKey="mailScopeKey"
             @select="handleSelectEmail"
             @refresh-current="handleRefreshCurrent"
+            @batch-read="handleBatchRead"
+            @batch-delete="handleBatchDelete"
+            @mark-all-read="handleMarkAllRead"
+            @delete-all="handleDeleteAll"
           />
         </section>
 
-        <!-- 栏 3: 右侧正文沙箱阅读面板 (Flex-1) -->
+        <!-- 栏 3: 右侧正文沙箱阅读面板 -->
         <section class="flex-1 h-full overflow-hidden">
           <MailDisplay
             :email="selectedEmail"
+            :loadingBody="loadingEmailBody"
             @toggle-read="handleToggleRead"
             @delete="handleDeleteEmail"
           />
@@ -161,7 +162,7 @@
       </template>
     </main>
 
-    <!-- 弹窗 1: 用户认证模态框 (登录/注册/首任超管初始化) -->
+    <!-- 弹窗 1: 用户认证模态框 -->
     <AuthModal
       :show="showAuthModal"
       @login-success="handleLoginSuccess"
@@ -199,7 +200,7 @@
     <transition name="fade">
       <div
         v-if="toastMessage"
-        class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center space-x-2 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 border border-zinc-700/50"
+        class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center space-x-2 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 border border-zinc-700/50 max-w-md"
       >
         <span>{{ toastMessage }}</span>
       </div>
@@ -210,8 +211,14 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue';
 import { db, type OutlookAccount, type StoredEmail } from '../../db';
-import { scheduler } from '../../services/scheduler';
+import { scheduler, type SyncProgress } from '../../services/scheduler';
 import { api, getStoredToken, setStoredToken } from '../../services/apiClient';
+import type {
+  BootstrapResponse,
+  BatchEmailActionResponse,
+  EmailFilterParams,
+  RemoteSyncSummary
+} from '../../types/api';
 
 import AccountSwitcher from './AccountSwitcher.vue';
 import MailNav from './MailNav.vue';
@@ -236,6 +243,8 @@ const allEmails = ref<StoredEmail[]>([]);
 const selectedAccount = ref<OutlookAccount | null>(null);
 const selectedEmail = ref<StoredEmail | null>(null);
 const activeFolder = ref<'inbox' | 'code_radar' | 'junk' | 'accounts'>('inbox');
+const loadingEmailBody = ref(false);
+const isBatchBusy = ref(false);
 
 // 调度器状态
 const isPolling = ref(false);
@@ -243,6 +252,7 @@ const concurrency = ref(5);
 const pollInterval = ref(180);
 const runningJobs = ref(0);
 const isAccountRefreshing = ref(false);
+const syncProgress = ref<SyncProgress>({ active: false, completed: 0, total: 0, pausedByVisibility: false });
 
 // 弹窗状态
 const showImportModal = ref(false);
@@ -251,6 +261,10 @@ const toastMessage = ref<string | null>(null);
 
 // 暗黑模式
 const isDark = ref(false);
+
+// 单封自动已读短防抖合并队列（快速点看多封只发 1 次 batch-read Worker 请求）
+const pendingAutoReadIds = new Set<string>();
+let autoReadFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 function toggleDarkMode() {
   isDark.value = !isDark.value;
@@ -262,6 +276,8 @@ function toggleDarkMode() {
     localStorage.setItem('theme', 'light');
   }
 }
+
+const mailScopeKey = computed(() => `${selectedAccount.value?.id || 'all'}::${activeFolder.value}`);
 
 // 筛选出的邮件列表
 const displayedEmails = computed(() => {
@@ -297,16 +313,23 @@ async function loadData() {
   }
 }
 
-// 同步服务端持久化数据至本地
-async function syncWithRemote() {
+/**
+ * 单次聚合初始化 (/api/bootstrap)：替代原来的 /auth/me + /accounts + /emails 三次串行请求
+ * 并保留本地 IndexedDB 已缓存的 body_html / raw_headers，免重复按需加载
+ */
+async function bootstrapFromRemote(): Promise<boolean> {
   const token = getStoredToken();
-  if (!token) return;
+  if (!token) return false;
 
   try {
-    // 1. 同步账号 (使用 bulkPut 高性能批量入库)
-    const accRes = await api.get('/api/accounts');
-    if (accRes.success && accRes.accounts) {
-      const mappedAccounts = accRes.accounts.map((item: any) => ({
+    const res = await api.get<BootstrapResponse>('/api/bootstrap');
+    if (!res.success || !res.user) return false;
+
+    currentUser.value = res.user;
+
+    // 1. 同步账号
+    if (Array.isArray(res.accounts)) {
+      const mappedAccounts: OutlookAccount[] = res.accounts.map((item: any) => ({
         id: item.id,
         email: item.email,
         password: item.password,
@@ -316,6 +339,7 @@ async function syncWithRemote() {
         dead_reason: item.dead_reason,
         rate_limit_until: item.rate_limit_until,
         last_checked_at: item.last_checked_at,
+        last_email_received_at: item.last_email_received_at,
         unread_count: item.unread_count,
         latest_code: item.latest_code,
         latest_code_time: item.latest_code_time,
@@ -326,38 +350,61 @@ async function syncWithRemote() {
       await db.accounts.bulkPut(mappedAccounts);
     }
 
-    // 2. 同步邮件 (使用 bulkPut 高性能批量入库)
-    const emailRes = await api.get('/api/emails');
-    if (emailRes.success && emailRes.emails) {
-      const mappedEmails = emailRes.emails.map((m: any) => ({
-        id: m.id,
-        account_email: m.account_email,
-        subject: m.subject,
-        sender_name: m.sender_name,
-        sender_address: m.sender_address,
-        received_at: m.received_at,
-        body_preview: m.body_preview,
-        body_html: m.body_html,
-        extracted_code: m.extracted_code,
-        is_junk: Boolean(m.is_junk),
-        is_read: Boolean(m.is_read),
-        raw_headers: m.raw_headers ? JSON.parse(m.raw_headers) : undefined,
-      }));
+    // 2. 同步轻量邮件列表（保留本地已缓存的正文与报头）
+    if (Array.isArray(res.emails)) {
+      const existingEmails = await db.emails.toArray();
+      const bodyCacheMap = new Map<string, { body_html?: string; raw_headers?: any; body_loaded?: boolean }>();
+      for (const ex of existingEmails) {
+        if (ex.body_loaded || ex.body_html) {
+          bodyCacheMap.set(ex.id, {
+            body_html: ex.body_html,
+            raw_headers: ex.raw_headers,
+            body_loaded: ex.body_loaded || Boolean(ex.body_html),
+          });
+        }
+      }
+
+      const mappedEmails: StoredEmail[] = res.emails.map((m: any) => {
+        const cached = bodyCacheMap.get(m.id);
+        const parsedHeaders = m.raw_headers
+          ? (typeof m.raw_headers === 'string' ? JSON.parse(m.raw_headers) : m.raw_headers)
+          : cached?.raw_headers;
+        const html = m.body_html || cached?.body_html;
+        return {
+          id: m.id,
+          account_email: String(m.account_email || '').toLowerCase(),
+          subject: m.subject,
+          sender_name: m.sender_name,
+          sender_address: m.sender_address,
+          received_at: m.received_at,
+          body_preview: m.body_preview,
+          body_html: html,
+          body_loaded: Boolean(m.body_html || cached?.body_loaded),
+          has_body: Boolean(m.has_body ?? html),
+          extracted_code: m.extracted_code,
+          is_junk: Boolean(m.is_junk),
+          is_read: Boolean(m.is_read),
+          raw_headers: parsedHeaders,
+        };
+      });
+
       await db.emails.clear();
       await db.emails.bulkPut(mappedEmails);
     }
 
     await loadData();
+    return true;
   } catch (err) {
-    console.warn('Sync with remote failed:', err);
+    console.warn('Bootstrap from remote failed:', err);
+    return false;
   }
 }
 
-function showToast(msg: string) {
+function showToast(msg: string, duration = 3000) {
   toastMessage.value = msg;
   setTimeout(() => {
     if (toastMessage.value === msg) toastMessage.value = null;
-  }, 2500);
+  }, duration);
 }
 
 // 登录成功回调
@@ -365,7 +412,7 @@ async function handleLoginSuccess(user: any) {
   currentUser.value = user;
   showAuthModal.value = false;
   showToast(`欢迎回来，${user.username}！`);
-  await syncWithRemote();
+  await bootstrapFromRemote();
 }
 
 function handleTagsUpdated(_data: { accountId: string; tags: string[] }) {
@@ -376,6 +423,8 @@ function handleTagsUpdated(_data: { accountId: string; tags: string[] }) {
 // 退出登录
 async function handleLogout() {
   if (!confirm('确定要退出当前账号吗？')) return;
+  scheduler.stopAutoPolling();
+  scheduler.clearAccessTokens();
   setStoredToken(null);
   currentUser.value = null;
   accounts.value = [];
@@ -394,13 +443,88 @@ function handleSelectAccount(account: OutlookAccount | null) {
   selectedEmail.value = null;
 }
 
+function queueAutoRead(emailId: string) {
+  if (!getStoredToken()) return;
+  pendingAutoReadIds.add(emailId);
+  if (autoReadFlushTimer) clearTimeout(autoReadFlushTimer);
+  autoReadFlushTimer = setTimeout(() => {
+    flushAutoReadQueue(false);
+  }, 800);
+}
+
+async function flushAutoReadQueue(useKeepalive = false) {
+  if (autoReadFlushTimer) {
+    clearTimeout(autoReadFlushTimer);
+    autoReadFlushTimer = null;
+  }
+  if (pendingAutoReadIds.size === 0 || !getStoredToken()) return;
+
+  const ids = Array.from(pendingAutoReadIds);
+  pendingAutoReadIds.clear();
+
+  try {
+    const res = await api.post<BatchEmailActionResponse>(
+      '/api/emails/batch-read',
+      {
+        ids,
+        is_read: true,
+        sync_remote: true,
+        access_tokens: scheduler.getAccessTokensMap(),
+      },
+      useKeepalive ? { keepalive: true } : undefined
+    );
+    await applyAccountUpdatesFromResponse(res);
+  } catch {
+    // 静默忽略，本地已读状态已持久化
+  }
+}
+
 async function handleSelectEmail(email: StoredEmail) {
   selectedEmail.value = email;
+
   if (!email.is_read) {
     await db.emails.update(email.id, { is_read: true });
     email.is_read = true;
-    api.post(`/api/emails/${email.id}/read`, { is_read: true }).catch(() => {});
+    await recomputeLocalAccountUnread([email.account_email]);
+    queueAutoRead(email.id);
     loadData();
+  }
+
+  // 按需懒加载邮件正文与原始报头（已缓存或本地已有 body_html 时 0 请求）
+  const needsBodyFetch = !email.body_loaded && !email.body_html && Boolean(getStoredToken());
+  if (needsBodyFetch) {
+    loadingEmailBody.value = true;
+    const targetId = email.id;
+    try {
+      const res = await api.get<{ success: boolean; email: any }>(`/api/emails/${encodeURIComponent(targetId)}`);
+      if (res.success && res.email) {
+        const parsedHeaders = res.email.raw_headers
+          ? (typeof res.email.raw_headers === 'string' ? JSON.parse(res.email.raw_headers) : res.email.raw_headers)
+          : undefined;
+        const bodyHtml = res.email.body_html || '';
+
+        await db.emails.update(targetId, {
+          body_html: bodyHtml,
+          raw_headers: parsedHeaders,
+          body_loaded: true,
+          has_body: bodyHtml.length > 0,
+        });
+
+        await loadData();
+        if (selectedEmail.value?.id === targetId) {
+          const fresh = allEmails.value.find(e => e.id === targetId);
+          if (fresh) selectedEmail.value = fresh;
+        }
+      }
+    } catch (err) {
+      console.warn('Lazy load email body failed:', err);
+    } finally {
+      if (selectedEmail.value?.id === targetId) {
+        loadingEmailBody.value = false;
+      }
+    }
+  } else {
+    loadingEmailBody.value = false;
   }
 }
 
@@ -408,18 +532,372 @@ async function handleToggleRead(email: StoredEmail) {
   const newRead = !email.is_read;
   await db.emails.update(email.id, { is_read: newRead });
   email.is_read = newRead;
-  api.post(`/api/emails/${email.id}/read`, { is_read: newRead }).catch(() => {});
-  loadData();
+  await recomputeLocalAccountUnread([email.account_email]);
+  await loadData();
+
+  if (getStoredToken()) {
+    try {
+      const res = await api.post<BatchEmailActionResponse>('/api/emails/batch-read', {
+        ids: [email.id],
+        is_read: newRead,
+        sync_remote: true,
+        access_tokens: scheduler.getAccessTokensMap(),
+      });
+      await applyAccountUpdatesFromResponse(res);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 async function handleDeleteEmail(id: string) {
+  const target = allEmails.value.find(e => e.id === id);
   await db.emails.delete(id);
-  api.delete(`/api/emails/${id}`).catch(() => {});
   if (selectedEmail.value?.id === id) {
     selectedEmail.value = null;
   }
-  showToast('邮件已删除');
-  loadData();
+  if (target) {
+    await advanceLocalWatermarkAndStats([target]);
+  }
+  await loadData();
+
+  if (getStoredToken()) {
+    try {
+      const res = await api.post<BatchEmailActionResponse>('/api/emails/batch-delete', {
+        ids: [id],
+        sync_remote: true,
+        access_tokens: scheduler.getAccessTokensMap(),
+      });
+      await applyAccountUpdatesFromResponse(res);
+      showToast(formatActionToast('删除', 1, res.remote_sync));
+    } catch {
+      showToast('邮件已在本地删除（远端同步稍后重试）');
+    }
+  } else {
+    showToast('邮件已删除');
+  }
+}
+
+// ==========================================
+// 一键已读 / 一键删除 & 批量已读 / 批量删除
+// ==========================================
+function buildCurrentFilter(subFilter: 'all' | 'unread' | 'code', search: string): EmailFilterParams {
+  const filter: EmailFilterParams = {
+    folder: activeFolder.value === 'accounts' ? 'inbox' : activeFolder.value,
+    sub_filter: subFilter,
+  };
+  if (selectedAccount.value) {
+    filter.account_email = selectedAccount.value.email.toLowerCase();
+  }
+  if (search) {
+    filter.search = search;
+  }
+  return filter;
+}
+
+function describeCurrentScope(subFilter: 'all' | 'unread' | 'code', search: string): string {
+  const accPart = selectedAccount.value ? selectedAccount.value.email : '聚合收件箱(全部账号)';
+  const folderMap: Record<string, string> = {
+    inbox: '收件箱',
+    code_radar: '验证码雷达',
+    junk: '垃圾邮件',
+  };
+  const subMap: Record<string, string> = {
+    all: '全部',
+    unread: '未读',
+    code: '验证码',
+  };
+  const parts = [accPart, folderMap[activeFolder.value] || '收件箱', subMap[subFilter]];
+  if (search) parts.push(`关键词「${search}」`);
+  return parts.join(' / ');
+}
+
+async function recomputeLocalAccountUnread(accountEmails: string[]) {
+  const unique = Array.from(new Set(accountEmails.map(e => e.toLowerCase()).filter(Boolean)));
+  if (unique.length === 0) return;
+  const allAccs = await db.accounts.toArray();
+  for (const email of unique) {
+    const acc = allAccs.find(a => a.email.toLowerCase() === email);
+    if (!acc) continue;
+    const cnt = await db.emails.where('account_email').equals(email).and(e => !e.is_read).count();
+    await db.accounts.update(acc.id, { unread_count: cnt });
+  }
+}
+
+async function advanceLocalWatermarkAndStats(deletedEmails: StoredEmail[]) {
+  if (deletedEmails.length === 0) return;
+  const maxByAcc = new Map<string, string>();
+  for (const m of deletedEmails) {
+    const key = m.account_email.toLowerCase();
+    const prev = maxByAcc.get(key);
+    if (m.received_at && (!prev || m.received_at > prev)) {
+      maxByAcc.set(key, m.received_at);
+    }
+  }
+  const allAccs = await db.accounts.toArray();
+  for (const [email, maxRec] of maxByAcc.entries()) {
+    const acc = allAccs.find(a => a.email.toLowerCase() === email);
+    if (!acc) continue;
+    const cnt = await db.emails.where('account_email').equals(email).and(e => !e.is_read).count();
+    const nextWatermark = !acc.last_email_received_at || maxRec > acc.last_email_received_at
+      ? maxRec
+      : acc.last_email_received_at;
+    await db.accounts.update(acc.id, {
+      unread_count: cnt,
+      last_email_received_at: nextWatermark,
+    });
+  }
+}
+
+async function applyAccountUpdatesFromResponse(res?: BatchEmailActionResponse) {
+  if (!res) return;
+  if (res.remote_sync?.new_access_tokens) {
+    for (const [accId, info] of Object.entries(res.remote_sync.new_access_tokens)) {
+      scheduler.setAccessToken(accId, info.access_token, info.expires_in);
+    }
+  }
+  if (Array.isArray(res.updated_accounts) && res.updated_accounts.length > 0) {
+    for (const u of res.updated_accounts) {
+      const patch: Partial<OutlookAccount> = {
+        unread_count: u.unread_count,
+      };
+      if (u.last_email_received_at) patch.last_email_received_at = u.last_email_received_at;
+      if (u.latest_code !== undefined) patch.latest_code = u.latest_code || undefined;
+      if (u.latest_code_time !== undefined) patch.latest_code_time = u.latest_code_time || undefined;
+      await db.accounts.update(u.id, patch);
+    }
+    await loadData();
+    scheduler.broadcastDbChanged();
+  }
+}
+
+/**
+ * 若大批量远端同步触发 Worker 35-subrequest 软上限，自动分片续传剩余远端邮件
+ */
+async function executeBatchWithContinuation(
+  endpoint: '/api/emails/batch-read' | '/api/emails/batch-delete',
+  payload: Record<string, any>
+): Promise<BatchEmailActionResponse> {
+  const firstRes = await api.post<BatchEmailActionResponse>(endpoint, {
+    ...payload,
+    sync_remote: true,
+    access_tokens: scheduler.getAccessTokensMap(),
+  });
+  await applyAccountUpdatesFromResponse(firstRes);
+
+  const remote = firstRes.remote_sync;
+  if (!remote || !Array.isArray(remote.pending_items) || remote.pending_items.length === 0) {
+    return firstRes;
+  }
+
+  let pendingItems = [...remote.pending_items];
+  const merged: RemoteSyncSummary = {
+    attempted: remote.attempted,
+    succeeded: remote.succeeded,
+    failed: remote.failed,
+    skipped: remote.skipped || 0,
+    permission_denied_accounts: [...(remote.permission_denied_accounts || [])],
+    rate_limited_accounts: [...(remote.rate_limited_accounts || [])],
+    pending_ids: [],
+    pending_items: [],
+  };
+
+  let guardLoops = 0;
+  while (pendingItems.length > 0 && guardLoops < 20) {
+    guardLoops++;
+    const nextRes = await api.post<BatchEmailActionResponse>(endpoint, {
+      ...payload,
+      ids: undefined,
+      filter: undefined,
+      remote_only: true,
+      pending_items: pendingItems,
+      sync_remote: true,
+      access_tokens: scheduler.getAccessTokensMap(),
+    });
+    await applyAccountUpdatesFromResponse(nextRes);
+
+    const nr = nextRes.remote_sync;
+    if (!nr) break;
+
+    merged.succeeded += nr.succeeded;
+    merged.failed += nr.failed;
+    merged.skipped = (merged.skipped || 0) + (nr.skipped || 0);
+    merged.permission_denied_accounts = Array.from(
+      new Set([...merged.permission_denied_accounts, ...(nr.permission_denied_accounts || [])])
+    );
+    merged.rate_limited_accounts = Array.from(
+      new Set([...merged.rate_limited_accounts, ...(nr.rate_limited_accounts || [])])
+    );
+
+    const nextPending = nr.pending_items || [];
+    if (nextPending.length >= pendingItems.length) {
+      merged.pending_items = nextPending;
+      merged.pending_ids = nr.pending_ids || [];
+      break;
+    }
+    pendingItems = nextPending;
+  }
+
+  return {
+    ...firstRes,
+    remote_sync: merged,
+  };
+}
+
+function formatActionToast(actionLabel: string, localCount: number, remote?: RemoteSyncSummary): string {
+  if (!remote || remote.attempted === 0) {
+    return `已${actionLabel} ${localCount} 封邮件`;
+  }
+  const details: string[] = [`远端同步 ${remote.succeeded}/${remote.attempted}`];
+  if (remote.permission_denied_accounts?.length > 0) {
+    details.push(`${remote.permission_denied_accounts.length} 个账号缺少 Mail.ReadWrite 权限`);
+  }
+  if (remote.rate_limited_accounts?.length > 0) {
+    details.push(`${remote.rate_limited_accounts.length} 个账号触发 429 限流`);
+  }
+  return `已${actionLabel} ${localCount} 封邮件（${details.join('，')}）`;
+}
+
+async function handleBatchRead(payload: { ids: string[]; isRead: boolean }) {
+  if (payload.ids.length === 0 || isBatchBusy.value) return;
+  isBatchBusy.value = true;
+  const label = payload.isRead ? '标为已读' : '标为未读';
+
+  try {
+    const affectedEmails: string[] = [];
+    const targets = await db.emails.bulkGet(payload.ids);
+    const updatedRows: StoredEmail[] = [];
+    for (const row of targets) {
+      if (row) {
+        affectedEmails.push(row.account_email);
+        updatedRows.push({ ...row, is_read: payload.isRead });
+      }
+    }
+    if (updatedRows.length > 0) {
+      await db.emails.bulkPut(updatedRows);
+      await recomputeLocalAccountUnread(affectedEmails);
+      await loadData();
+      scheduler.broadcastDbChanged();
+    }
+
+    if (getStoredToken()) {
+      const res = await executeBatchWithContinuation('/api/emails/batch-read', {
+        ids: payload.ids,
+        is_read: payload.isRead,
+      });
+      showToast(formatActionToast(label, res.affected_count || updatedRows.length, res.remote_sync), 4000);
+    } else {
+      showToast(`已${label} ${updatedRows.length} 封邮件`);
+    }
+  } catch (err: any) {
+    showToast(`批量${label}远端同步异常: ${err?.message || err}`, 4000);
+  } finally {
+    isBatchBusy.value = false;
+  }
+}
+
+async function handleMarkAllRead(payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }) {
+  if (payload.count === 0 || isBatchBusy.value) return;
+  isBatchBusy.value = true;
+
+  try {
+    const targets = await db.emails.bulkGet(payload.targetIds);
+    const affectedEmails: string[] = [];
+    const updatedRows: StoredEmail[] = [];
+    for (const row of targets) {
+      if (row && !row.is_read) {
+        affectedEmails.push(row.account_email);
+        updatedRows.push({ ...row, is_read: true });
+      }
+    }
+    if (updatedRows.length > 0) {
+      await db.emails.bulkPut(updatedRows);
+      await recomputeLocalAccountUnread(affectedEmails);
+      await loadData();
+      scheduler.broadcastDbChanged();
+    }
+
+    if (getStoredToken()) {
+      const filter = buildCurrentFilter(payload.subFilter, payload.search);
+      const res = await executeBatchWithContinuation('/api/emails/batch-read', {
+        filter,
+        is_read: true,
+      });
+      showToast(formatActionToast('一键已读', Math.max(res.affected_count, updatedRows.length), res.remote_sync), 4000);
+    } else {
+      showToast(`已一键标为已读 ${updatedRows.length} 封邮件`);
+    }
+  } catch (err: any) {
+    showToast(`一键已读远端同步异常: ${err?.message || err}`, 4000);
+  } finally {
+    isBatchBusy.value = false;
+  }
+}
+
+async function handleBatchDelete(payload: { ids: string[] }) {
+  if (payload.ids.length === 0 || isBatchBusy.value) return;
+  if (!confirm(`确定要删除选中的 ${payload.ids.length} 封邮件吗？\n将同时尝试从远端 Outlook 邮箱删除，操作不可撤销。`)) {
+    return;
+  }
+
+  isBatchBusy.value = true;
+  try {
+    const rows = (await db.emails.bulkGet(payload.ids)).filter(Boolean) as StoredEmail[];
+    await db.emails.bulkDelete(payload.ids);
+    if (selectedEmail.value && payload.ids.includes(selectedEmail.value.id)) {
+      selectedEmail.value = null;
+    }
+    await advanceLocalWatermarkAndStats(rows);
+    await loadData();
+    scheduler.broadcastDbChanged();
+
+    if (getStoredToken()) {
+      const res = await executeBatchWithContinuation('/api/emails/batch-delete', {
+        ids: payload.ids,
+      });
+      showToast(formatActionToast('删除', Math.max(res.affected_count, rows.length), res.remote_sync), 4500);
+    } else {
+      showToast(`已删除 ${rows.length} 封邮件`);
+    }
+  } catch (err: any) {
+    showToast(`批量删除远端同步异常: ${err?.message || err}`, 4500);
+  } finally {
+    isBatchBusy.value = false;
+  }
+}
+
+async function handleDeleteAll(payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }) {
+  if (payload.count === 0 || isBatchBusy.value) return;
+  const scopeDesc = describeCurrentScope(payload.subFilter, payload.search);
+  if (!confirm(`确定要一键删除【${scopeDesc}】中的全部 ${payload.count} 封邮件吗？\n将同步删除本地缓存、云端记录及远端 Outlook 邮箱邮件，操作不可恢复！`)) {
+    return;
+  }
+
+  isBatchBusy.value = true;
+  try {
+    const rows = (await db.emails.bulkGet(payload.targetIds)).filter(Boolean) as StoredEmail[];
+    await db.emails.bulkDelete(payload.targetIds);
+    if (selectedEmail.value && payload.targetIds.includes(selectedEmail.value.id)) {
+      selectedEmail.value = null;
+    }
+    await advanceLocalWatermarkAndStats(rows);
+    await loadData();
+    scheduler.broadcastDbChanged();
+
+    if (getStoredToken()) {
+      const filter = buildCurrentFilter(payload.subFilter, payload.search);
+      const res = await executeBatchWithContinuation('/api/emails/batch-delete', {
+        filter,
+      });
+      showToast(formatActionToast('一键删除', Math.max(res.affected_count, rows.length), res.remote_sync), 4500);
+    } else {
+      showToast(`已一键删除 ${rows.length} 封邮件`);
+    }
+  } catch (err: any) {
+    showToast(`一键删除远端同步异常: ${err?.message || err}`, 4500);
+  } finally {
+    isBatchBusy.value = false;
+  }
 }
 
 function handleSetConcurrency(val: number) {
@@ -446,17 +924,17 @@ function handleTogglePolling() {
   } else {
     scheduler.startAutoPolling(pollInterval.value);
     isPolling.value = true;
-    showToast(`已启动智能轮询调度 (每 ${pollInterval.value} 秒)`);
+    showToast(`已启动 SSE 智能批处理轮询 (每 ${pollInterval.value} 秒)`);
   }
 }
 
 async function handleCheckAll() {
-  showToast('开始全量并发体检与凭证更新...');
+  showToast('开始 SSE 流式分批体检与增量拉取...');
   await scheduler.checkAll();
 }
 
 async function handleCheckOne(id: string) {
-  showToast(`正在检测并同步: ${id}`);
+  showToast(`正在同步: ${id}`);
   await scheduler.checkAccount(id);
 }
 
@@ -472,9 +950,13 @@ async function handleRefreshCurrent() {
 
 async function handleDeleteAccount(id: string) {
   if (!confirm(`确定要彻底删除账号 ${id} 吗？`)) return;
+  const acc = accounts.value.find(a => a.id === id);
   await db.accounts.delete(id);
-  await db.emails.where('account_email').equals(id.toLowerCase()).delete();
-  api.delete(`/api/accounts/${id}`).catch(() => {});
+  const emailKey = (acc?.email || id).toLowerCase();
+  await db.emails.where('account_email').equals(emailKey).delete();
+  if (getStoredToken()) {
+    api.delete(`/api/accounts/${encodeURIComponent(id)}`).catch(() => {});
+  }
   if (selectedAccount.value?.id === id) {
     selectedAccount.value = null;
   }
@@ -495,28 +977,37 @@ async function handlePurgeDead() {
     await db.accounts.delete(acc.id);
     await db.emails.where('account_email').equals(acc.email.toLowerCase()).delete();
   }
-  api.post('/api/accounts/purge-dead').catch(() => {});
+  if (getStoredToken()) {
+    api.post('/api/accounts/purge-dead').catch(() => {});
+  }
 
   showToast(`已成功清理 ${deadAccounts.length} 个失效账号`);
   loadData();
 }
 
 async function handleImported(count: number) {
+  // ImportModal 已直接将服务端权威账号写入本地 IndexedDB，免去导入后多余的全量重拉
   showToast(`成功导入并持久化 ${count} 个账号凭证！`);
-  await syncWithRemote();
+  await loadData();
+  scheduler.broadcastDbChanged();
 }
 
 let unsubscribeScheduler: (() => void) | null = null;
+const onPageHide = () => {
+  flushAutoReadQueue(true);
+};
+const onUnauthorized = () => {
+  currentUser.value = null;
+  showAuthModal.value = true;
+};
 
 onMounted(async () => {
-  // 恢复主题设置
   const savedTheme = localStorage.getItem('theme');
   if (savedTheme === 'dark' || (!savedTheme && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
     isDark.value = true;
     document.documentElement.classList.add('dark');
   }
 
-  // 恢复自定义轮询周期设置 (默认 180S)
   const savedInterval = localStorage.getItem('pollInterval');
   if (savedInterval) {
     const val = Number(savedInterval);
@@ -528,19 +1019,11 @@ onMounted(async () => {
     scheduler.setPollInterval(180);
   }
 
-  // 校验登录状态
+  // 1 次 /api/bootstrap 完成登录态校验 + 账号与轻量邮件同步
   const token = getStoredToken();
   if (token) {
-    try {
-      const meRes = await api.get('/api/auth/me');
-      if (meRes.success && meRes.user) {
-        currentUser.value = meRes.user;
-        await syncWithRemote();
-      } else {
-        setStoredToken(null);
-        showAuthModal.value = true;
-      }
-    } catch {
+    const ok = await bootstrapFromRemote();
+    if (!ok) {
       setStoredToken(null);
       showAuthModal.value = true;
     }
@@ -550,22 +1033,22 @@ onMounted(async () => {
 
   await loadData();
 
-  // 监听调度器状态与结果
   unsubscribeScheduler = scheduler.subscribe(() => {
     runningJobs.value = scheduler.getRunningCount();
     isPolling.value = scheduler.isAutoPolling();
+    syncProgress.value = scheduler.getProgress();
     loadData();
   });
 
-  // 监听未授权 401 事件
-  window.addEventListener('auth:unauthorized', () => {
-    currentUser.value = null;
-    showAuthModal.value = true;
-  });
+  window.addEventListener('auth:unauthorized', onUnauthorized);
+  window.addEventListener('pagehide', onPageHide);
 });
 
 onUnmounted(() => {
   if (unsubscribeScheduler) unsubscribeScheduler();
+  window.removeEventListener('auth:unauthorized', onUnauthorized);
+  window.removeEventListener('pagehide', onPageHide);
+  flushAutoReadQueue(true);
 });
 </script>
 

@@ -25,6 +25,9 @@ func SetupRouter(distFS fs.FS) *gin.Engine {
 
 	api := r.Group("/api")
 	{
+		// 0. 启动聚合接口（1 次请求替代 /auth/me + /accounts + /emails）
+		api.GET("/bootstrap", middleware.AuthMiddleware(), controller.Bootstrap)
+
 		// 1. 认证模块
 		authGroup := api.Group("/auth")
 		{
@@ -58,18 +61,22 @@ func SetupRouter(distFS fs.FS) *gin.Engine {
 		{
 			accountGroup.GET("", controller.ListAccounts)
 			accountGroup.POST("/import", controller.ImportAccounts)
+			accountGroup.POST("/sync-stream", controller.SyncAccountsStream)
+			accountGroup.POST("/purge-dead", controller.PurgeDeadAccounts)
 			accountGroup.PUT("/:id/tags", controller.UpdateAccountTags)
 			accountGroup.PATCH("/:id/tags", controller.UpdateAccountTags)
 			accountGroup.POST("/:id/sync", controller.SyncAccount)
 			accountGroup.DELETE("/:id", controller.DeleteAccount)
-			accountGroup.POST("/purge-dead", controller.PurgeDeadAccounts)
 		}
 
-		// 4. 邮件管理模块
+		// 4. 邮件管理模块（静态路径 batch-read / batch-delete 注册在 :id 之前）
 		emailGroup := api.Group("/emails")
 		emailGroup.Use(middleware.AuthMiddleware())
 		{
 			emailGroup.GET("", controller.ListEmails)
+			emailGroup.POST("/batch-read", controller.BatchUpdateEmailRead)
+			emailGroup.POST("/batch-delete", controller.BatchDeleteEmails)
+			emailGroup.GET("/:id", controller.GetEmailDetail)
 			emailGroup.POST("/:id/read", controller.UpdateEmailRead)
 			emailGroup.DELETE("/:id", controller.DeleteEmail)
 		}

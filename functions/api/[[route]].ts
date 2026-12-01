@@ -1,14 +1,15 @@
 /**
  * Cloudflare Pages Function: 全栈后端边缘网关
- * 路由：/api/* (同源免 CORS，支持用户注册/认证/管理、防穷举验证码、凭据持久化与滚动刷新)
+ * 路由：/api/* (同源免 CORS，支持用户注册/认证/管理、防穷举验证码、SSE 流式批量同步、D1 批处理与远端 Graph $batch)
  */
 
 import type {
   RefreshTokenRequest,
-  RefreshTokenResponse,
   MailListRequest,
   MailListResponse,
-  GraphMessageItem
+  SyncStreamRequest,
+  BatchEmailReadRequest,
+  BatchEmailDeleteRequest
 } from '../../src/types/api';
 
 import {
@@ -26,7 +27,7 @@ import {
 } from './auth';
 
 import {
-  initDatabase,
+  getBootstrapData,
   getUserCount,
   findUserByUsername,
   findUserById,
@@ -36,49 +37,40 @@ import {
   deleteUserAndData,
   listAccountsByUser,
   getAccountById,
-  saveAccount,
+  getAccountsByIds,
   saveAccountsBatch,
   updateAccountTags,
-  updateAccountSyncResult,
+  commitSyncBatch,
   deleteAccount,
   purgeDeadAccounts,
   listEmailsByUser,
-  saveEmails,
+  getEmailById,
   updateEmailReadStatus,
   deleteEmail,
+  queryEmailsForBatchAction,
+  batchUpdateEmailsRead,
+  batchDeleteEmails,
   type DbAccount,
-  type DbEmail
+  type DbEmail,
+  type AccountSyncPatch
 } from './db';
 
-import { extractVerificationCode } from '../../src/services/codeParser';
-
-const DEFAULT_CLIENT_ID = "9e5f94bc-e8a4-4e73-b8be-63364c29d753"; // Microsoft Authentication Broker
-const FALLBACK_CLIENT_IDS = [
+import {
   DEFAULT_CLIENT_ID,
-  "d3590ed6-52b3-4102-aeff-aad2292ab01c", // Office
-  "27922004-5251-4030-b22d-91ecd9a37ea4", // Outlook
-  "000000004FD94165",                      // Outlook Mobile
-  "aebc6443-996d-45c2-90f0-388ff96faa56", // VS Code
-];
+  doRefreshToken,
+  fetchMailMessages,
+  syncSingleAccount,
+  syncRemoteEmailsAction
+} from './graph';
 
-const TOKEN_ENDPOINTS = [
-  {
-    url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-    scope: "https://graph.microsoft.com/.default offline_access"
-  },
-  {
-    url: "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
-    scope: "https://graph.microsoft.com/Mail.Read offline_access openid profile"
-  },
-  {
-    url: "https://login.microsoftonline.com/common/oauth2/v2.0/token",
-    scope: "https://graph.microsoft.com/.default offline_access"
-  },
-  {
-    url: "https://login.live.com/oauth20_token.srf",
-    scope: "https://graph.microsoft.com/.default offline_access"
-  }
-];
+export { doRefreshToken, fetchMailMessages };
+
+// 免费版 Workers 单次 SSE 请求安全软预算（硬上限：50 subrequests, 10ms CPU, 6 concurrent connections）
+const SSE_MAX_SUBREQUESTS = 40;
+const SSE_MAX_NEW_EMAILS = 30;
+const SSE_MAX_RESPONSE_BYTES = 1_500_000;
+const SSE_CONCURRENCY = 5;
+const SSE_DB_FLUSH_EVERY = 5;
 
 export const onRequest: PagesFunction = async (context) => {
   const { request, env } = context;
@@ -90,7 +82,7 @@ export const onRequest: PagesFunction = async (context) => {
     return new Response(null, {
       headers: {
         "Access-Control-Allow-Origin": "*",
-        "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
+        "Access-Control-Allow-Methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS",
         "Access-Control-Allow-Headers": "Content-Type, Authorization",
       }
     });
@@ -98,6 +90,30 @@ export const onRequest: PagesFunction = async (context) => {
 
   try {
     const db = (env as any).DB as D1Database | undefined;
+
+    // ==========================================
+    // 0. 启动聚合接口 (/api/bootstrap): 1 次请求替代 /auth/me + /accounts + /emails
+    // ==========================================
+    if (path === "/api/bootstrap" && request.method === "GET") {
+      if (!db) return errRes("数据库未配置", 500);
+      const currentUser = await getUserFromRequest(request);
+      if (!currentUser) return errRes("未登录或登录已过期", 401);
+
+      const emailLimitParam = parseInt(url.searchParams.get("email_limit") || "200", 10);
+      const emailLimit = Math.min(Math.max(1, isNaN(emailLimitParam) ? 200 : emailLimitParam), 1000);
+
+      const data = await getBootstrapData(db, currentUser.sub, emailLimit);
+      if (!data.user) return errRes("用户不存在", 401);
+      if (data.user.status === 'disabled') return errRes("账号已被停用", 403);
+
+      return jsonRes({
+        success: true,
+        user: data.user,
+        accounts: data.accounts,
+        emails: data.emails,
+        server_time: Date.now(),
+      });
+    }
 
     // ==========================================
     // 1. 防穷举验证码路由
@@ -136,7 +152,6 @@ export const onRequest: PagesFunction = async (context) => {
         return errRes("密码长度至少需要 6 位");
       }
 
-      // 验证码防穷举校验
       const captchaCheck = await verifyCaptcha(captcha_id, captcha_code);
       if (!captchaCheck.valid) {
         return errRes(captchaCheck.reason || "验证码错误", 400);
@@ -192,7 +207,6 @@ export const onRequest: PagesFunction = async (context) => {
         return errRes("请输入用户名和密码");
       }
 
-      // 验证码防穷举校验
       const captchaCheck = await verifyCaptcha(captcha_id, captcha_code);
       if (!captchaCheck.valid) {
         return errRes(captchaCheck.reason || "验证码错误", 400);
@@ -292,13 +306,11 @@ export const onRequest: PagesFunction = async (context) => {
         return errRes("无权访问：仅超级管理员可执行该操作", 403);
       }
 
-      // 7.1 列出所有用户
       if (path === "/api/admin/users" && request.method === "GET") {
         const users = await listAllUsers(db);
         return jsonRes({ success: true, users });
       }
 
-      // 7.2 更新用户状态或角色
       const matchUpdate = path.match(/^\/api\/admin\/users\/([^\/]+)$/);
       if (matchUpdate && request.method === "PUT") {
         const targetUserId = matchUpdate[1];
@@ -316,7 +328,6 @@ export const onRequest: PagesFunction = async (context) => {
         return jsonRes({ success: true });
       }
 
-      // 7.3 重置指定用户密码
       const matchReset = path.match(/^\/api\/admin\/users\/([^\/]+)\/reset-password$/);
       if (matchReset && request.method === "POST") {
         const targetUserId = matchReset[1];
@@ -330,7 +341,6 @@ export const onRequest: PagesFunction = async (context) => {
         return jsonRes({ success: true, message: "密码重置成功" });
       }
 
-      // 7.4 删除指定用户
       if (matchUpdate && request.method === "DELETE") {
         const targetUserId = matchUpdate[1];
         if (targetUserId === currentUser.sub) {
@@ -349,7 +359,7 @@ export const onRequest: PagesFunction = async (context) => {
       const currentUser = await getUserFromRequest(request);
       if (!currentUser) return errRes("请先登录", 401);
 
-      // 8.1 获取当前用户所有邮箱 (支持 limit/offset 分页查询，默认返回全部)
+      // 8.1 获取当前用户所有邮箱
       if (path === "/api/accounts" && request.method === "GET") {
         const limitParam = url.searchParams.get("limit");
         const offsetParam = url.searchParams.get("offset");
@@ -362,7 +372,7 @@ export const onRequest: PagesFunction = async (context) => {
         return jsonRes({ success: true, accounts: list });
       }
 
-      // 8.2 批量分批导入凭据 (支持 D1 Batch 优化)
+      // 8.2 批量分批导入凭据（返回已入库记录，省去前端导入后二次全量重拉）
       if (path === "/api/accounts/import" && request.method === "POST") {
         const body: any = await request.json().catch(() => ({}));
         const accountsToImport: Array<{ email: string; password?: string; refresh_token: string; client_id?: string; tags?: string[] }> = body.accounts || [];
@@ -389,103 +399,244 @@ export const onRequest: PagesFunction = async (context) => {
         }
 
         const savedCount = await saveAccountsBatch(db, records);
-        return jsonRes({ success: true, count: savedCount });
+        return jsonRes({ success: true, count: savedCount, accounts: records });
+      }
+
+      // 8.2.5 SSE 流式批量同步 (/api/accounts/sync-stream)
+      // 单次 Worker 请求批量同步最多 15 个账号，实时 SSE 推送进度，批末单次 db.batch 落盘
+      if (path === "/api/accounts/sync-stream" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as SyncStreamRequest;
+        const requestedIds = Array.isArray(body.account_ids) ? body.account_ids.filter(Boolean) : [];
+        if (requestedIds.length === 0) {
+          return errRes("缺少 account_ids 参数", 400);
+        }
+
+        const accessTokensMap = body.access_tokens || {};
+        const forceFull = Boolean(body.force_full);
+
+        // 1 次 D1 批量读取整批账号
+        const fetchedAccounts = await getAccountsByIds(db, currentUser.sub, requestedIds);
+        const accountById = new Map<string, DbAccount>();
+        for (const acc of fetchedAccounts) {
+          accountById.set(acc.id, acc);
+        }
+
+        // 按请求顺序排列待同步账号
+        const orderedAccounts: DbAccount[] = [];
+        for (const id of requestedIds) {
+          const acc = accountById.get(id);
+          if (acc && acc.status !== 'dead') {
+            orderedAccounts.push(acc);
+          }
+        }
+
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          async start(controller) {
+            const sendEvent = (event: string, payload: any) => {
+              try {
+                controller.enqueue(encoder.encode(`event: ${event}\ndata: ${JSON.stringify(payload)}\n\n`));
+              } catch {
+                // 流可能已被客户端取消
+              }
+            };
+
+            let subrequestsUsed = 0;
+            let newEmailsTotal = 0;
+            let processedBytesTotal = 0;
+            let syncedCount = 0;
+            let skippedWrites = 0;
+            let cursor = 0;
+            let budgetReached = false;
+
+            const pendingPatches: AccountSyncPatch[] = [];
+            const pendingEmails: DbEmail[] = [];
+            const remainingIds: string[] = [];
+
+            const flushDbIfNeeded = async (force = false) => {
+              if (!force && pendingPatches.length < SSE_DB_FLUSH_EVERY && pendingEmails.length < 25) {
+                return false;
+              }
+              if (pendingPatches.length === 0 && pendingEmails.length === 0) {
+                return false;
+              }
+              const patches = pendingPatches.splice(0, pendingPatches.length);
+              const emails = pendingEmails.splice(0, pendingEmails.length);
+              await commitSyncBatch(db, patches, emails);
+              return true;
+            };
+
+            const workerLoop = async () => {
+              while (true) {
+                if (budgetReached || cursor >= orderedAccounts.length) return;
+                if (
+                  subrequestsUsed >= SSE_MAX_SUBREQUESTS ||
+                  newEmailsTotal >= SSE_MAX_NEW_EMAILS ||
+                  processedBytesTotal >= SSE_MAX_RESPONSE_BYTES
+                ) {
+                  budgetReached = true;
+                  return;
+                }
+
+                const idx = cursor++;
+                const acc = orderedAccounts[idx];
+
+                try {
+                  const res = await syncSingleAccount(acc, {
+                    cachedAccessToken: accessTokensMap[acc.id] || accessTokensMap[acc.email],
+                    forceFull,
+                    maxRefreshAttempts: 3,
+                  });
+
+                  subrequestsUsed += res.subrequestsUsed;
+                  newEmailsTotal += res.emailsToSave.length;
+                  processedBytesTotal += res.responseBytes;
+                  syncedCount++;
+
+                  if (res.dbSkipped) {
+                    skippedWrites++;
+                  } else {
+                    if (res.accountPatch) pendingPatches.push(res.accountPatch);
+                    if (res.emailsToSave.length > 0) pendingEmails.push(...res.emailsToSave);
+                  }
+
+                  // 立即流式推送单账号结果（仅推轻量化邮件元数据）
+                  sendEvent('account', {
+                    account: res.updatedAccount,
+                    emails: res.emailSummaries,
+                    new_count: res.emailSummaries.length,
+                    access_token: res.newAccessToken,
+                    expires_in: res.expiresIn,
+                    db_skipped: res.dbSkipped,
+                    error: res.error,
+                  });
+
+                  // 周期性安全 flush，避免中途断流丢滚动 RT
+                  await flushDbIfNeeded(false);
+                } catch (err: any) {
+                  sendEvent('account', {
+                    account: acc,
+                    emails: [],
+                    new_count: 0,
+                    error: err?.message || String(err),
+                  });
+                }
+              }
+            };
+
+            const workerCount = Math.min(SSE_CONCURRENCY, Math.max(1, orderedAccounts.length));
+            await Promise.all(Array.from({ length: workerCount }, () => workerLoop()));
+
+            // 收集因软预算熔断尚未处理的账号 ID，交由前端无缝接力下一批
+            for (let i = cursor; i < orderedAccounts.length; i++) {
+              remainingIds.push(orderedAccounts[i].id);
+            }
+
+            let dbFlushed = false;
+            try {
+              dbFlushed = await flushDbIfNeeded(true);
+            } catch (err: any) {
+              sendEvent('error', { error: err?.message || String(err) });
+            }
+
+            sendEvent('done', {
+              synced_count: syncedCount,
+              remaining_ids: remainingIds,
+              skipped_writes: skippedWrites,
+              db_flushed: dbFlushed,
+              subrequests_used: subrequestsUsed,
+            });
+            controller.close();
+          },
+        });
+
+        return new Response(stream, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/event-stream; charset=utf-8",
+            "Cache-Control": "no-cache, no-transform",
+            "Connection": "keep-alive",
+            "Access-Control-Allow-Origin": "*",
+          },
+        });
       }
 
       // 8.2.1 修改指定账号的注释标签
       const matchTags = path.match(/^\/api\/accounts\/([^\/]+)\/tags$/);
       if (matchTags && (request.method === "PUT" || request.method === "PATCH")) {
-        const accountId = matchTags[1];
+        const accountId = decodeURIComponent(matchTags[1]);
         const body: any = await request.json().catch(() => ({}));
         const rawTags = Array.isArray(body.tags) ? body.tags : [];
-        const cleanTags = Array.from(new Set(rawTags.map((t: any) => String(t).trim()).filter(Boolean)));
+        const cleanTags: string[] = Array.from(new Set(rawTags.map((t: any) => String(t).trim()).filter(Boolean)));
         await updateAccountTags(db, currentUser.sub, accountId, cleanTags);
         return jsonRes({ success: true, tags: cleanTags });
       }
 
-      // 8.3 同步单个账号 (刷新凭证 + 拉取邮件 + 自动更新滚动 RT)
+      // 8.3 同步单个账号（兼容旧路径，升级为增量拉取 + 单次 db.batch + 直接返回轻量新邮件与 AT）
       const matchSync = path.match(/^\/api\/accounts\/([^\/]+)\/sync$/);
       if (matchSync && request.method === "POST") {
-        const accountId = matchSync[1];
+        const accountId = decodeURIComponent(matchSync[1]);
         const account = await getAccountById(db, currentUser.sub, accountId);
         if (!account) return errRes("未找到该邮箱账号", 404);
 
-        const now = Date.now();
-        // 尝试刷新与拉取
-        const mailListRes = await doSyncAccountMail(account);
-
-        // 如果微软返回了新 RT，或者状态改变，写回数据库
-        await updateAccountSyncResult(db, account.id, {
-          refresh_token: mailListRes.new_refresh_token,
-          client_id: mailListRes.client_id,
-          status: mailListRes.status,
-          dead_reason: mailListRes.dead_reason,
-          rate_limit_until: mailListRes.rate_limit_until,
-          last_checked_at: now,
-          unread_count: mailListRes.unread_count,
-          latest_code: mailListRes.latest_code,
-          latest_code_time: mailListRes.latest_code_time,
+        const body: any = await request.json().catch(() => ({}));
+        const res = await syncSingleAccount(account, {
+          cachedAccessToken: body?.access_token,
+          forceFull: Boolean(body?.force_full),
+          maxRefreshAttempts: 6,
         });
 
-        // 保存新邮件
-        if (mailListRes.emails && mailListRes.emails.length > 0) {
-          const emailsToSave: DbEmail[] = mailListRes.emails.map(m => ({
-            id: m.id,
-            user_id: currentUser.sub,
-            account_email: account.email.toLowerCase(),
-            subject: m.subject || '(无主题)',
-            sender_name: m.from?.emailAddress?.name || '',
-            sender_address: m.from?.emailAddress?.address || '',
-            received_at: m.receivedDateTime || new Date().toISOString(),
-            body_preview: m.bodyPreview || '',
-            body_html: m.body?.content || '',
-            extracted_code: extractVerificationCode(m.subject, m.bodyPreview, m.body?.content),
-            is_junk: m.__is_junk ? 1 : 0,
-            is_read: 0,
-            raw_headers: m.internetMessageHeaders ? JSON.stringify(m.internetMessageHeaders) : undefined,
-          }));
+        await commitSyncBatch(
+          db,
+          res.accountPatch ? [res.accountPatch] : [],
+          res.emailsToSave
+        );
 
-          await saveEmails(db, emailsToSave);
-        }
+        const refreshedAcc = res.emailsToSave.length > 0
+          ? (await getAccountById(db, currentUser.sub, accountId)) || res.updatedAccount
+          : res.updatedAccount;
 
-        const updatedAccount = await getAccountById(db, currentUser.sub, accountId);
         return jsonRes({
           success: true,
-          account: updatedAccount,
-          messages_count: mailListRes.emails?.length || 0,
-          new_refresh_token: mailListRes.new_refresh_token,
+          account: refreshedAcc,
+          emails: res.emailSummaries,
+          messages_count: res.emailSummaries.length,
+          new_refresh_token: refreshedAcc.refresh_token,
+          access_token: res.newAccessToken,
+          expires_in: res.expiresIn,
         });
       }
 
-      // 8.4 删除单账号
-      const matchDelete = path.match(/^\/api\/accounts\/([^\/]+)$/);
-      if (matchDelete && request.method === "DELETE") {
-        const accountId = matchDelete[1];
-        await deleteAccount(db, currentUser.sub, accountId);
-        return jsonRes({ success: true });
-      }
-
-      // 8.5 清理死号
+      // 8.4 清理死号（同时清理关联邮件）
       if (path === "/api/accounts/purge-dead" && request.method === "POST") {
         const count = await purgeDeadAccounts(db, currentUser.sub);
         return jsonRes({ success: true, count });
       }
+
+      // 8.5 删除单账号
+      const matchDelete = path.match(/^\/api\/accounts\/([^\/]+)$/);
+      if (matchDelete && request.method === "DELETE") {
+        const accountId = decodeURIComponent(matchDelete[1]);
+        await deleteAccount(db, currentUser.sub, accountId);
+        return jsonRes({ success: true });
+      }
     }
 
     // ==========================================
-    // 9. 邮件列表与已读管理 (用户强隔离)
+    // 9. 邮件列表、正文懒加载与一键/批量已读删除 (用户强隔离)
     // ==========================================
     if (path.startsWith("/api/emails")) {
       if (!db) return errRes("数据库未配置", 500);
       const currentUser = await getUserFromRequest(request);
       if (!currentUser) return errRes("请先登录", 401);
 
-      // 9.1 查询邮件
+      // 9.1 查询邮件列表（默认轻量元数据，?include_body=true 兼容全量正文）
       if (path === "/api/emails" && request.method === "GET") {
         const accountEmail = url.searchParams.get("account_email") || undefined;
         const isJunkParam = url.searchParams.get("is_junk");
         const hasCodeParam = url.searchParams.get("has_code");
         const unreadOnlyParam = url.searchParams.get("unread_only");
+        const includeBodyParam = url.searchParams.get("include_body");
         const search = url.searchParams.get("search") || undefined;
         const limitParam = parseInt(url.searchParams.get("limit") || "200", 10);
         const offsetParam = parseInt(url.searchParams.get("offset") || "0", 10);
@@ -501,26 +652,194 @@ export const onRequest: PagesFunction = async (context) => {
           search,
           limit,
           offset,
+          includeBody: includeBodyParam === 'true' || includeBodyParam === '1',
         });
 
         return jsonRes({ success: true, emails });
       }
 
-      // 9.2 标记已读
-      const matchRead = path.match(/^\/api\/emails\/([^\/]+)\/read$/);
-      if (matchRead && request.method === "POST") {
-        const emailId = matchRead[1];
-        const body: any = await request.json().catch(() => ({}));
-        await updateEmailReadStatus(db, currentUser.sub, emailId, Boolean(body.is_read));
-        return jsonRes({ success: true });
+      // 9.2 批量 / 一键标记已读或未读（同步 D1 + 微软 Outlook Graph $batch）
+      if (path === "/api/emails/batch-read" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as BatchEmailReadRequest & {
+          pending_items?: Array<{ id: string; account_email: string }>;
+        };
+        const isRead = Boolean(body.is_read);
+        const syncRemote = body.sync_remote !== false;
+
+        // 远端续传模式（D1 已在首批更新完毕，仅继续执行剩余远端 Graph $batch）
+        if (body.remote_only && Array.isArray(body.pending_items) && body.pending_items.length > 0) {
+          const remoteSync = await syncRemoteEmailsAction(
+            db,
+            currentUser.sub,
+            body.pending_items,
+            { type: 'read', isRead },
+            { accessTokens: body.access_tokens, subrequestBudget: 35 }
+          );
+          return jsonRes({
+            success: true,
+            affected_count: 0,
+            affected_ids: [],
+            updated_accounts: [],
+            remote_sync: remoteSync,
+          });
+        }
+
+        const targets = await queryEmailsForBatchAction(db, currentUser.sub, {
+          ids: body.ids,
+          filter: body.filter,
+          onlyUnread: !body.ids?.length && isRead, // 一键已读时仅筛选未读邮件，避免冗余更新与 Graph 请求
+        });
+
+        if (targets.length === 0) {
+          return jsonRes({
+            success: true,
+            affected_count: 0,
+            affected_ids: [],
+            updated_accounts: [],
+            remote_sync: {
+              attempted: 0,
+              succeeded: 0,
+              failed: 0,
+              permission_denied_accounts: [],
+              rate_limited_accounts: [],
+              pending_ids: [],
+              pending_items: [],
+            },
+          });
+        }
+
+        const dbRes = await batchUpdateEmailsRead(db, currentUser.sub, targets, isRead);
+        const remoteSync = syncRemote
+          ? await syncRemoteEmailsAction(
+              db,
+              currentUser.sub,
+              targets.map(t => ({ id: t.id, account_email: t.account_email })),
+              { type: 'read', isRead },
+              { accessTokens: body.access_tokens, subrequestBudget: 35 }
+            )
+          : undefined;
+
+        return jsonRes({
+          success: true,
+          affected_count: dbRes.affectedCount,
+          affected_ids: targets.map(t => t.id),
+          updated_accounts: dbRes.updatedAccounts,
+          remote_sync: remoteSync,
+        });
       }
 
-      // 9.3 删除单封邮件
-      const matchEmailDel = path.match(/^\/api\/emails\/([^\/]+)$/);
-      if (matchEmailDel && request.method === "DELETE") {
-        const emailId = matchEmailDel[1];
-        await deleteEmail(db, currentUser.sub, emailId);
-        return jsonRes({ success: true });
+      // 9.3 批量 / 一键删除邮件（推进水位线防复活 + D1 批删 + 微软 Outlook Graph $batch 删除）
+      if (path === "/api/emails/batch-delete" && request.method === "POST") {
+        const body = (await request.json().catch(() => ({}))) as BatchEmailDeleteRequest & {
+          pending_items?: Array<{ id: string; account_email: string }>;
+        };
+        const syncRemote = body.sync_remote !== false;
+
+        if (body.remote_only && Array.isArray(body.pending_items) && body.pending_items.length > 0) {
+          const remoteSync = await syncRemoteEmailsAction(
+            db,
+            currentUser.sub,
+            body.pending_items,
+            { type: 'delete' },
+            { accessTokens: body.access_tokens, subrequestBudget: 35 }
+          );
+          return jsonRes({
+            success: true,
+            affected_count: 0,
+            affected_ids: [],
+            updated_accounts: [],
+            remote_sync: remoteSync,
+          });
+        }
+
+        const targets = await queryEmailsForBatchAction(db, currentUser.sub, {
+          ids: body.ids,
+          filter: body.filter,
+        });
+
+        if (targets.length === 0) {
+          return jsonRes({
+            success: true,
+            affected_count: 0,
+            affected_ids: [],
+            updated_accounts: [],
+            remote_sync: {
+              attempted: 0,
+              succeeded: 0,
+              failed: 0,
+              permission_denied_accounts: [],
+              rate_limited_accounts: [],
+              pending_ids: [],
+              pending_items: [],
+            },
+          });
+        }
+
+        const dbRes = await batchDeleteEmails(db, currentUser.sub, targets);
+        const remoteSync = syncRemote
+          ? await syncRemoteEmailsAction(
+              db,
+              currentUser.sub,
+              targets.map(t => ({ id: t.id, account_email: t.account_email })),
+              { type: 'delete' },
+              { accessTokens: body.access_tokens, subrequestBudget: 35 }
+            )
+          : undefined;
+
+        return jsonRes({
+          success: true,
+          affected_count: dbRes.affectedCount,
+          affected_ids: targets.map(t => t.id),
+          updated_accounts: dbRes.updatedAccounts,
+          remote_sync: remoteSync,
+        });
+      }
+
+      // 9.4 单封标记已读/未读（同步远端）
+      const matchRead = path.match(/^\/api\/emails\/([^\/]+)\/read$/);
+      if (matchRead && request.method === "POST") {
+        const emailId = decodeURIComponent(matchRead[1]);
+        const body: any = await request.json().catch(() => ({}));
+        const isRead = Boolean(body.is_read);
+        const target = await updateEmailReadStatus(db, currentUser.sub, emailId, isRead);
+        let remoteSync = undefined;
+        if (target && body.sync_remote !== false) {
+          remoteSync = await syncRemoteEmailsAction(
+            db,
+            currentUser.sub,
+            [{ id: target.id, account_email: target.account_email }],
+            { type: 'read', isRead },
+            { accessTokens: body.access_tokens, subrequestBudget: 10 }
+          );
+        }
+        return jsonRes({ success: true, remote_sync: remoteSync });
+      }
+
+      // 9.5 单封邮件详情按需懒加载 (body_html + raw_headers)
+      const matchEmailDetail = path.match(/^\/api\/emails\/([^\/]+)$/);
+      if (matchEmailDetail && request.method === "GET") {
+        const emailId = decodeURIComponent(matchEmailDetail[1]);
+        const email = await getEmailById(db, currentUser.sub, emailId);
+        if (!email) return errRes("未找到该邮件", 404);
+        return jsonRes({ success: true, email });
+      }
+
+      // 9.6 删除单封邮件（同步远端 + 推进水位线）
+      if (matchEmailDetail && request.method === "DELETE") {
+        const emailId = decodeURIComponent(matchEmailDetail[1]);
+        const body: any = await request.json().catch(() => ({}));
+        const target = await deleteEmail(db, currentUser.sub, emailId);
+        let remoteSync = undefined;
+        if (target && body?.sync_remote !== false) {
+          remoteSync = await syncRemoteEmailsAction(
+            db,
+            currentUser.sub,
+            [{ id: target.id, account_email: target.account_email }],
+            { type: 'delete' },
+            { accessTokens: body?.access_tokens, subrequestBudget: 10 }
+          );
+        }
+        return jsonRes({ success: true, remote_sync: remoteSync });
       }
     }
 
@@ -559,7 +878,12 @@ export const onRequest: PagesFunction = async (context) => {
         return jsonRes({ success: false, error: "Missing access_token" }, 400);
       }
 
-      const { messages, error, status, retryAfter } = await fetchMailMessages(accessToken, body.top || 25, body.include_junk !== false);
+      const { messages, error, status, retryAfter } = await fetchMailMessages(
+        accessToken,
+        body.top || 25,
+        body.include_junk !== false,
+        body.since
+      );
       if (error) {
         return jsonRes({ success: false, error, retry_after: retryAfter, new_refresh_token: newRefreshToken }, status || 500);
       }
@@ -592,192 +916,4 @@ function jsonRes(data: any, status = 200) {
 
 function errRes(message: string, status = 400) {
   return jsonRes({ success: false, error: message }, status);
-}
-
-// 辅助方法：同步单个账号并提取验证码
-async function doSyncAccountMail(account: DbAccount) {
-  const tokenRes = await doRefreshToken(account.refresh_token, account.client_id);
-
-  if (!tokenRes.success) {
-    return {
-      status: tokenRes.is_dead ? 'dead' : 'idle',
-      dead_reason: tokenRes.error,
-      new_refresh_token: undefined,
-      client_id: account.client_id,
-      emails: [],
-    };
-  }
-
-  const accessToken = tokenRes.access_token!;
-  const newRefreshToken = tokenRes.new_refresh_token || account.refresh_token;
-  const usedClientId = tokenRes.client_id || account.client_id;
-
-  const mailRes = await fetchMailMessages(accessToken, 25, true);
-
-  if (mailRes.error) {
-    if (mailRes.status === 429) {
-      return {
-        status: 'rate_limited',
-        rate_limit_until: Date.now() + (mailRes.retryAfter || 30) * 1000,
-        new_refresh_token: newRefreshToken,
-        client_id: usedClientId,
-        emails: [],
-      };
-    }
-    return {
-      status: 'idle',
-      dead_reason: mailRes.error,
-      new_refresh_token: newRefreshToken,
-      client_id: usedClientId,
-      emails: [],
-    };
-  }
-
-  const messages = mailRes.messages || [];
-  let latestCode: string | undefined = account.latest_code;
-  let latestCodeTime: string | undefined = account.latest_code_time;
-
-  for (const m of messages) {
-    const code = extractVerificationCode(m.subject, m.bodyPreview, m.body?.content);
-    const dateStr = m.receivedDateTime || new Date().toISOString();
-    if (code) {
-      if (!latestCodeTime || new Date(dateStr).getTime() >= new Date(latestCodeTime).getTime()) {
-        latestCode = code;
-        latestCodeTime = dateStr;
-      }
-    }
-  }
-
-  return {
-    status: messages.length === 0 ? 'empty' : 'active',
-    new_refresh_token: newRefreshToken,
-    client_id: usedClientId,
-    unread_count: messages.length,
-    latest_code: latestCode,
-    latest_code_time: latestCodeTime,
-    emails: messages,
-  };
-}
-
-// 刷新 Token 逻辑：多端点回退与死号判断
-export async function doRefreshToken(refreshToken: string, preferredClientId?: string): Promise<RefreshTokenResponse> {
-  const clientIds = [
-    preferredClientId,
-    ...FALLBACK_CLIENT_IDS.filter(id => id !== preferredClientId)
-  ].filter(Boolean) as string[];
-
-  let lastError = null;
-
-  for (const clientId of clientIds) {
-    for (const ep of TOKEN_ENDPOINTS) {
-      const form = new URLSearchParams();
-      form.set("client_id", clientId);
-      form.set("refresh_token", refreshToken);
-      form.set("grant_type", "refresh_token");
-      if (ep.scope) form.set("scope", ep.scope);
-
-      try {
-        const resp = await fetch(ep.url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-          },
-          body: form.toString(),
-        });
-
-        const data: any = await resp.json().catch(() => ({}));
-
-        if (resp.ok && data.access_token) {
-          return {
-            success: true,
-            access_token: data.access_token,
-            expires_in: data.expires_in || 3600,
-            new_refresh_token: data.refresh_token || refreshToken,
-            client_id: clientId,
-          };
-        }
-
-        const errDesc = String(data.error_description || data.error || `HTTP ${resp.status}`);
-        lastError = errDesc;
-
-        // 死号快速判定
-        if (/AADSTS50173|AADSTS700082|AADSTS700084|AADSTS700016|invalid_grant|interaction_required/i.test(errDesc)) {
-          return {
-            success: false,
-            error: errDesc,
-            is_dead: true,
-          };
-        }
-      } catch (e: any) {
-        lastError = e?.message || String(e);
-      }
-    }
-  }
-
-  return { success: false, error: lastError || "Refresh token failed", is_dead: false };
-}
-
-// 并发拉取收件箱与垃圾箱
-export async function fetchMailMessages(accessToken: string, top = 25, includeJunk = true) {
-  const headers = {
-    "Authorization": `Bearer ${accessToken}`,
-    "Accept": "application/json",
-  };
-
-  const selectFields = "id,subject,receivedDateTime,from,bodyPreview,body,toRecipients,ccRecipients,internetMessageHeaders";
-  const query = `$top=${Math.min(50, Math.max(5, top))}&$orderby=receivedDateTime desc&$select=${selectFields}`;
-
-  const inboxUrl = `https://graph.microsoft.com/v1.0/me/messages?${query}`;
-  const junkUrl = `https://graph.microsoft.com/v1.0/me/mailFolders/junkemail/messages?${query}`;
-
-  const tasks: Promise<any>[] = [
-    fetch(inboxUrl, { headers }).then(async r => {
-      const retryAfter = r.headers.get("Retry-After");
-      return { status: r.status, ok: r.ok, retryAfter, data: await r.json().catch(() => ({})) };
-    })
-  ];
-
-  if (includeJunk) {
-    tasks.push(
-      fetch(junkUrl, { headers }).then(async r => {
-        const retryAfter = r.headers.get("Retry-After");
-        return { status: r.status, ok: r.ok, retryAfter, data: await r.json().catch(() => ({})) };
-      })
-    );
-  }
-
-  const [inboxRes, junkRes] = await Promise.all(tasks);
-
-  // 429 限流检测
-  if (inboxRes.status === 429 || (junkRes && junkRes.status === 429)) {
-    const retrySec = Number(inboxRes.retryAfter || junkRes?.retryAfter || 30);
-    return { messages: [], error: "Rate limited by Microsoft Graph (429)", status: 429, retryAfter: retrySec };
-  }
-
-  if (!inboxRes.ok && inboxRes.status >= 400 && inboxRes.status !== 404) {
-    return { messages: [], error: `Graph inbox HTTP ${inboxRes.status}`, status: inboxRes.status };
-  }
-
-  const rawList: GraphMessageItem[] = [...(inboxRes.data?.value || [])];
-  if (junkRes?.data?.value) {
-    for (const item of junkRes.data.value) {
-      item.__is_junk = true;
-      rawList.push(item);
-    }
-  }
-
-  // 严格按 ID 去重
-  const seen = new Set<string>();
-  const deduped: GraphMessageItem[] = [];
-  for (const m of rawList) {
-    if (!m.id || !seen.has(m.id)) {
-      if (m.id) seen.add(m.id);
-      deduped.push(m);
-    }
-  }
-
-  // 倒序排列
-  deduped.sort((a, b) => new Date(b.receivedDateTime || 0).getTime() - new Date(a.receivedDateTime || 0).getTime());
-  return { messages: deduped };
 }

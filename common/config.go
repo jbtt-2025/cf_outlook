@@ -40,6 +40,10 @@ var TokenEndpoints = []TokenEndpoint{
 	},
 	{
 		URL:   "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+		Scope: "https://graph.microsoft.com/Mail.ReadWrite offline_access openid profile",
+	},
+	{
+		URL:   "https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
 		Scope: "https://graph.microsoft.com/Mail.Read offline_access openid profile",
 	},
 	{

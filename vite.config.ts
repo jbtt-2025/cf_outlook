@@ -3,6 +3,39 @@ import vue from '@vitejs/plugin-vue';
 import path from 'path';
 import fs from 'fs';
 
+async function pipeWebResponseToNode(response: Response, res: any) {
+  res.statusCode = response.status;
+  response.headers.forEach((val, key) => {
+    res.setHeader(key, val);
+  });
+
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('text/event-stream') && response.body) {
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    if (typeof res.flushHeaders === 'function') {
+      res.flushHeaders();
+    }
+    const reader = response.body.getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          res.write(Buffer.from(value));
+        }
+      }
+    } finally {
+      reader.releaseLock();
+      res.end();
+    }
+    return;
+  }
+
+  const arrayBuf = await response.arrayBuffer();
+  res.end(Buffer.from(arrayBuf));
+}
+
 function cloudflarePagesApiPlugin(): Plugin {
   const dbPath = path.resolve(__dirname, '.wrangler/local-dev.sqlite');
   let localDb: any = null;
@@ -30,7 +63,10 @@ function cloudflarePagesApiPlugin(): Plugin {
         localDb = {
           prepare(query: string) {
             let boundValues: any[] = [];
+            const trimmedUpper = query.trim().toUpperCase();
+            const isReadQuery = trimmedUpper.startsWith('SELECT') || trimmedUpper.startsWith('PRAGMA');
             const stmt = {
+              _isReadQuery: isReadQuery,
               bind(...values: any[]) {
                 boundValues = values;
                 return stmt;
@@ -52,6 +88,7 @@ function cloudflarePagesApiPlugin(): Plugin {
                 const info = prepared.run(...boundValues);
                 return {
                   success: true,
+                  results: [],
                   meta: {
                     changes: Number(info.changes || 0),
                     last_row_id: Number(info.lastInsertRowid || 0),
@@ -64,7 +101,11 @@ function cloudflarePagesApiPlugin(): Plugin {
           async batch(statements: any[]) {
             const results = [];
             for (const s of statements) {
-              results.push(await s.run());
+              if (s._isReadQuery) {
+                results.push(await s.all());
+              } else {
+                results.push(await s.run());
+              }
             }
             return results;
           },
@@ -98,10 +139,7 @@ function cloudflarePagesApiPlugin(): Plugin {
               }
 
               const backendRes = await fetch(targetUrl, fetchOptions);
-              res.statusCode = backendRes.status;
-              backendRes.headers.forEach((v, k) => res.setHeader(k, v));
-              const buf = await backendRes.arrayBuffer();
-              res.end(Buffer.from(buf));
+              await pipeWebResponseToNode(backendRes, res);
               return;
             } catch (err: any) {
               res.statusCode = 502;
@@ -143,12 +181,7 @@ function cloudflarePagesApiPlugin(): Plugin {
               data: {},
             });
 
-            res.statusCode = response.status;
-            response.headers.forEach((val, key) => {
-              res.setHeader(key, val);
-            });
-            const arrayBuf = await response.arrayBuffer();
-            res.end(Buffer.from(arrayBuf));
+            await pipeWebResponseToNode(response, res);
           } catch (error: any) {
             console.error('[API Dev Proxy Error]', error);
             res.statusCode = 500;

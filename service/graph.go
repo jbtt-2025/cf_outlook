@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -45,6 +46,7 @@ type GraphMessageItem struct {
 	From                   *GraphRecipient `json:"from"`
 	BodyPreview            string          `json:"bodyPreview"`
 	Body                   *GraphItemBody  `json:"body"`
+	IsRead                 bool            `json:"isRead"`
 	InternetMessageHeaders []GraphHeader   `json:"internetMessageHeaders"`
 	IsJunk                 bool            `json:"__is_junk"`
 }
@@ -60,8 +62,56 @@ type RefreshTokenResponse struct {
 	RateLimitSeconds int    `json:"retry_after,omitempty"`
 }
 
-var httpClient = &http.Client{
-	Timeout: 30 * time.Second,
+type cachedAccessToken struct {
+	accessToken string
+	expiresAt   time.Time
+	clientID    string
+}
+
+var (
+	httpClient = &http.Client{
+		Timeout: 30 * time.Second,
+	}
+	tokenCacheMu sync.RWMutex
+	tokenCache   = make(map[string]cachedAccessToken)
+)
+
+func getCachedToken(accountID string) (cachedAccessToken, bool) {
+	tokenCacheMu.RLock()
+	entry, ok := tokenCache[accountID]
+	tokenCacheMu.RUnlock()
+	if !ok {
+		return cachedAccessToken{}, false
+	}
+	if time.Now().Add(5 * time.Minute).After(entry.expiresAt) {
+		tokenCacheMu.Lock()
+		delete(tokenCache, accountID)
+		tokenCacheMu.Unlock()
+		return cachedAccessToken{}, false
+	}
+	return entry, true
+}
+
+func setCachedToken(accountID, accessToken string, expiresIn int, clientID string) {
+	if expiresIn < 300 {
+		expiresIn = 300
+	}
+	tokenCacheMu.Lock()
+	if len(tokenCache) > 2000 {
+		tokenCache = make(map[string]cachedAccessToken)
+	}
+	tokenCache[accountID] = cachedAccessToken{
+		accessToken: accessToken,
+		expiresAt:   time.Now().Add(time.Duration(expiresIn) * time.Second),
+		clientID:    clientID,
+	}
+	tokenCacheMu.Unlock()
+}
+
+func clearCachedToken(accountID string) {
+	tokenCacheMu.Lock()
+	delete(tokenCache, accountID)
+	tokenCacheMu.Unlock()
 }
 
 // DoRefreshToken 使用微软 OAuth2 刷新 Access Token (多 Client ID 回退与死号识别)
@@ -114,7 +164,7 @@ func DoRefreshToken(refreshToken, preferredClientID string) (*RefreshTokenRespon
 					newRT = refreshToken
 				}
 				expiresIn := 3600
-				if exp, ok := data["expires_in"].(float64); ok {
+				if exp, ok := data["expires_in"].(float64); ok && exp > 0 {
 					expiresIn = int(exp)
 				}
 
@@ -137,7 +187,6 @@ func DoRefreshToken(refreshToken, preferredClientID string) (*RefreshTokenRespon
 			}
 			lastError = errDesc
 
-			// 死号快速特征判定
 			if deadPattern.MatchString(errDesc) {
 				return &RefreshTokenResponse{
 					Success: false,
@@ -155,8 +204,28 @@ func DoRefreshToken(refreshToken, preferredClientID string) (*RefreshTokenRespon
 	}, nil
 }
 
-// FetchMailMessages 并发获取收件箱与垃圾邮件箱邮件
+func formatGraphSinceUTC(sinceISO string) string {
+	if sinceISO == "" {
+		return ""
+	}
+	t, err := time.Parse(time.RFC3339Nano, sinceISO)
+	if err != nil {
+		t, err = time.Parse(time.RFC3339, sinceISO)
+		if err != nil {
+			return ""
+		}
+	}
+	return t.Add(-2 * time.Second).UTC().Format("2006-01-02T15:04:05Z")
+}
+
+// FetchMailMessages 兼容旧签名（全量拉取）
 func FetchMailMessages(accessToken string, top int, includeJunk bool) ([]GraphMessageItem, int, error) {
+	items, retryAfter, _, err := FetchMailMessagesIncremental(accessToken, top, includeJunk, "")
+	return items, retryAfter, err
+}
+
+// FetchMailMessagesIncremental 使用 Graph POST /$batch 在单次请求内增量拉取收件箱与垃圾箱
+func FetchMailMessagesIncremental(accessToken string, top int, includeJunk bool, sinceISO string) ([]GraphMessageItem, int, int, error) {
 	if top < 5 {
 		top = 5
 	}
@@ -164,110 +233,142 @@ func FetchMailMessages(accessToken string, top int, includeJunk bool) ([]GraphMe
 		top = 50
 	}
 
-	selectFields := "id,subject,receivedDateTime,from,bodyPreview,body,internetMessageHeaders"
+	selectFields := "id,subject,receivedDateTime,from,bodyPreview,body,isRead,internetMessageHeaders"
 	query := fmt.Sprintf("$top=%d&$orderby=receivedDateTime desc&$select=%s", top, selectFields)
-
-	inboxURL := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/messages?%s", query)
-	junkURL := fmt.Sprintf("https://graph.microsoft.com/v1.0/me/mailFolders/junkemail/messages?%s", query)
-
-	type fetchResult struct {
-		isJunk     bool
-		statusCode int
-		retryAfter int
-		items      []GraphMessageItem
-		err        error
+	if filterUTC := formatGraphSinceUTC(sinceISO); filterUTC != "" {
+		query = fmt.Sprintf("$filter=%s&%s", url.QueryEscape("receivedDateTime gt "+filterUTC), query)
 	}
 
-	resultsChan := make(chan fetchResult, 2)
-	var wg sync.WaitGroup
-
-	fetchFolder := func(targetURL string, isJunk bool) {
-		defer wg.Done()
-
-		req, err := http.NewRequest("GET", targetURL, nil)
+	if !includeJunk {
+		req, err := http.NewRequest("GET", "https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?"+query, nil)
 		if err != nil {
-			resultsChan <- fetchResult{isJunk: isJunk, err: err}
-			return
+			return nil, 0, 0, err
 		}
 		req.Header.Set("Authorization", "Bearer "+accessToken)
 		req.Header.Set("Accept", "application/json")
 
 		resp, err := httpClient.Do(req)
 		if err != nil {
-			resultsChan <- fetchResult{isJunk: isJunk, err: err}
-			return
+			return nil, 0, 0, err
 		}
 		defer resp.Body.Close()
 
-		retrySec := 0
-		if val := resp.Header.Get("Retry-After"); val != "" {
-			retrySec, _ = strconv.Atoi(val)
-			if retrySec <= 0 {
-				retrySec = 30
-			}
-		}
-
+		retrySec := parseRetryAfter(resp.Header.Get("Retry-After"))
 		bodyBytes, _ := io.ReadAll(resp.Body)
-		if resp.StatusCode == http.StatusTooManyRequests {
-			resultsChan <- fetchResult{
-				isJunk:     isJunk,
-				statusCode: 429,
-				retryAfter: retrySec,
-				err:        fmt.Errorf("rate limited (429)"),
-			}
-			return
-		}
 
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, retrySec, 429, fmt.Errorf("rate limited (429)")
+		}
 		if resp.StatusCode >= 400 && resp.StatusCode != http.StatusNotFound {
-			resultsChan <- fetchResult{
-				isJunk:     isJunk,
-				statusCode: resp.StatusCode,
-				err:        fmt.Errorf("graph API status %d", resp.StatusCode),
-			}
-			return
+			return nil, 0, resp.StatusCode, fmt.Errorf("graph API status %d", resp.StatusCode)
 		}
 
 		var payload struct {
 			Value []GraphMessageItem `json:"value"`
 		}
 		_ = json.Unmarshal(bodyBytes, &payload)
-
-		resultsChan <- fetchResult{
-			isJunk:     isJunk,
-			statusCode: resp.StatusCode,
-			items:      payload.Value,
-		}
+		return dedupeAndSort(payload.Value), 0, resp.StatusCode, nil
 	}
 
-	wg.Add(1)
-	go fetchFolder(inboxURL, false)
+	batchPayload := map[string]interface{}{
+		"requests": []map[string]interface{}{
+			{
+				"id":     "inbox",
+				"method": "GET",
+				"url":    "/me/mailFolders/inbox/messages?" + query,
+			},
+			{
+				"id":     "junk",
+				"method": "GET",
+				"url":    "/me/mailFolders/junkemail/messages?" + query,
+			},
+		},
+	}
+	reqBytes, _ := json.Marshal(batchPayload)
 
-	if includeJunk {
-		wg.Add(1)
-		go fetchFolder(junkURL, true)
+	req, err := http.NewRequest("POST", "https://graph.microsoft.com/v1.0/$batch", bytes.NewReader(reqBytes))
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	req.Header.Set("Authorization", "Bearer "+accessToken)
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := httpClient.Do(req)
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	defer resp.Body.Close()
+
+	outerRetry := parseRetryAfter(resp.Header.Get("Retry-After"))
+	bodyBytes, _ := io.ReadAll(resp.Body)
+
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, outerRetry, 429, fmt.Errorf("rate limited (429)")
+	}
+	if resp.StatusCode == http.StatusUnauthorized {
+		return nil, 0, 401, fmt.Errorf("graph API status 401")
+	}
+	if resp.StatusCode >= 400 {
+		return nil, 0, resp.StatusCode, fmt.Errorf("graph $batch status %d", resp.StatusCode)
 	}
 
-	wg.Wait()
-	close(resultsChan)
+	var batchResp struct {
+		Responses []struct {
+			ID      string            `json:"id"`
+			Status  int               `json:"status"`
+			Headers map[string]string `json:"headers"`
+			Body    struct {
+				Value []GraphMessageItem `json:"value"`
+			} `json:"body"`
+		} `json:"responses"`
+	}
+	_ = json.Unmarshal(bodyBytes, &batchResp)
 
 	var rawList []GraphMessageItem
-	for res := range resultsChan {
-		if res.statusCode == 429 {
-			return nil, res.retryAfter, fmt.Errorf("rate limited (429)")
-		}
-		if res.err != nil && res.statusCode != http.StatusNotFound {
-			// 收件箱报错则直接返回错误
-			if !res.isJunk {
-				return nil, 0, res.err
+	for _, r := range batchResp.Responses {
+		if r.Status == http.StatusTooManyRequests {
+			retrySec := parseRetryAfter(r.Headers["Retry-After"])
+			if retrySec == 0 {
+				retrySec = parseRetryAfter(r.Headers["retry-after"])
 			}
+			if retrySec == 0 {
+				retrySec = outerRetry
+			}
+			if retrySec == 0 {
+				retrySec = 30
+			}
+			return nil, retrySec, 429, fmt.Errorf("rate limited (429)")
 		}
-		for i := range res.items {
-			res.items[i].IsJunk = res.isJunk
-			rawList = append(rawList, res.items[i])
+		if r.Status == http.StatusUnauthorized {
+			return nil, 0, 401, fmt.Errorf("graph API status 401")
+		}
+		if r.Status >= 400 && r.Status != http.StatusNotFound && r.ID == "inbox" {
+			return nil, 0, r.Status, fmt.Errorf("graph inbox status %d", r.Status)
+		}
+		for i := range r.Body.Value {
+			if r.ID == "junk" {
+				r.Body.Value[i].IsJunk = true
+			}
+			rawList = append(rawList, r.Body.Value[i])
 		}
 	}
 
-	// 严格按 ID 去重
+	return dedupeAndSort(rawList), 0, resp.StatusCode, nil
+}
+
+func parseRetryAfter(val string) int {
+	if val == "" {
+		return 0
+	}
+	n, _ := strconv.Atoi(strings.TrimSpace(val))
+	if n <= 0 {
+		return 30
+	}
+	return n
+}
+
+func dedupeAndSort(rawList []GraphMessageItem) []GraphMessageItem {
 	seen := make(map[string]struct{}, len(rawList))
 	deduped := make([]GraphMessageItem, 0, len(rawList))
 	for _, m := range rawList {
@@ -279,24 +380,51 @@ func FetchMailMessages(accessToken string, top int, includeJunk bool) ([]GraphMe
 			deduped = append(deduped, m)
 		}
 	}
-
-	// 倒序排列 (最新邮件优先)
 	sort.Slice(deduped, func(i, j int) bool {
 		return deduped[i].ReceivedDateTime > deduped[j].ReceivedDateTime
 	})
+	return deduped
+}
 
-	return deduped, 0, nil
+type EmailSummaryDTO struct {
+	ID            string  `json:"id"`
+	UserID        string  `json:"user_id"`
+	AccountEmail  string  `json:"account_email"`
+	Subject       string  `json:"subject"`
+	SenderName    string  `json:"sender_name"`
+	SenderAddress string  `json:"sender_address"`
+	ReceivedAt    string  `json:"received_at"`
+	BodyPreview   string  `json:"body_preview"`
+	HasBody       int     `json:"has_body"`
+	ExtractedCode *string `json:"extracted_code,omitempty"`
+	IsJunk        int     `json:"is_junk"`
+	IsRead        int     `json:"is_read"`
+}
+
+type SyncOptions struct {
+	CachedAccessToken string
+	ForceFull         bool
 }
 
 type SyncResult struct {
 	Account         *model.Account
+	Emails          []EmailSummaryDTO
 	NewRefreshToken string
+	AccessToken     string
+	ExpiresIn       int
 	ClientID        string
 	MessagesCount   int
+	DBSkipped       bool
+	Error           string
 }
 
-// DoSyncAccountMail 完整的单账号轮换与拉取同步服务
+const accountNoopWriteThrottleMs = int64(15 * 60 * 1000)
+
 func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
+	return DoSyncAccountMailWithOptions(account, SyncOptions{})
+}
+
+func DoSyncAccountMailWithOptions(account *model.Account, opts SyncOptions) (*SyncResult, error) {
 	now := time.Now().UnixMilli()
 
 	prefCID := ""
@@ -304,28 +432,103 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 		prefCID = *account.ClientID
 	}
 
-	tokenRes, _ := DoRefreshToken(account.RefreshToken, prefCID)
-	if !tokenRes.Success {
-		deadReason := tokenRes.Error
-		status := "idle"
-		if tokenRes.IsDead {
-			status = "dead"
+	accessToken := ""
+	expiresIn := 3600
+	newRT := account.RefreshToken
+	usedCID := prefCID
+	fromCache := false
+	rtChanged := false
+
+	if opts.CachedAccessToken != "" {
+		accessToken = opts.CachedAccessToken
+		fromCache = true
+	} else if cached, ok := getCachedToken(account.ID); ok {
+		accessToken = cached.accessToken
+		expiresIn = int(time.Until(cached.expiresAt).Seconds())
+		if cached.clientID != "" {
+			usedCID = cached.clientID
 		}
-		_ = model.UpdateAccountSyncResult(account.ID, map[string]interface{}{
-			"status":          status,
-			"dead_reason":     deadReason,
-			"last_checked_at": now,
-		})
-		account.Status = status
-		account.DeadReason = &deadReason
-		account.LastCheckedAt = &now
-		return &SyncResult{Account: account}, nil
+		fromCache = true
 	}
 
-	newRT := tokenRes.NewRefreshToken
-	usedCID := tokenRes.ClientID
+	refreshNow := func() (*RefreshTokenResponse, error) {
+		res, err := DoRefreshToken(account.RefreshToken, prefCID)
+		if res != nil && res.Success {
+			setCachedToken(account.ID, res.AccessToken, res.ExpiresIn, res.ClientID)
+		}
+		return res, err
+	}
 
-	messages, retryAfter, err := FetchMailMessages(tokenRes.AccessToken, 25, true)
+	if accessToken == "" {
+		tokenRes, _ := refreshNow()
+		if !tokenRes.Success {
+			deadReason := tokenRes.Error
+			status := "idle"
+			if tokenRes.IsDead {
+				status = "dead"
+			}
+			_ = model.UpdateAccountSyncResult(account.ID, map[string]interface{}{
+				"status":          status,
+				"dead_reason":     deadReason,
+				"last_checked_at": now,
+			})
+			account.Status = status
+			account.DeadReason = &deadReason
+			account.LastCheckedAt = &now
+			return &SyncResult{Account: account, Emails: []EmailSummaryDTO{}, Error: deadReason}, nil
+		}
+		accessToken = tokenRes.AccessToken
+		expiresIn = tokenRes.ExpiresIn
+		if tokenRes.NewRefreshToken != "" && tokenRes.NewRefreshToken != account.RefreshToken {
+			newRT = tokenRes.NewRefreshToken
+			rtChanged = true
+		}
+		if tokenRes.ClientID != "" {
+			usedCID = tokenRes.ClientID
+		}
+	}
+
+	sinceISO := ""
+	if !opts.ForceFull && account.LastEmailReceivedAt != nil {
+		sinceISO = *account.LastEmailReceivedAt
+	}
+	topLimit := 20
+	if sinceISO != "" {
+		topLimit = 25
+	}
+
+	messages, retryAfter, statusCode, err := FetchMailMessagesIncremental(accessToken, topLimit, true, sinceISO)
+	if err != nil && statusCode == 401 && fromCache {
+		clearCachedToken(account.ID)
+		tokenRes, _ := refreshNow()
+		if !tokenRes.Success {
+			deadReason := tokenRes.Error
+			status := "idle"
+			if tokenRes.IsDead {
+				status = "dead"
+			}
+			_ = model.UpdateAccountSyncResult(account.ID, map[string]interface{}{
+				"status":          status,
+				"dead_reason":     deadReason,
+				"last_checked_at": now,
+			})
+			account.Status = status
+			account.DeadReason = &deadReason
+			account.LastCheckedAt = &now
+			return &SyncResult{Account: account, Emails: []EmailSummaryDTO{}, Error: deadReason}, nil
+		}
+		accessToken = tokenRes.AccessToken
+		expiresIn = tokenRes.ExpiresIn
+		if tokenRes.NewRefreshToken != "" && tokenRes.NewRefreshToken != account.RefreshToken {
+			newRT = tokenRes.NewRefreshToken
+			rtChanged = true
+		}
+		if tokenRes.ClientID != "" {
+			usedCID = tokenRes.ClientID
+		}
+		messages, retryAfter, _, err = FetchMailMessagesIncremental(accessToken, topLimit, true, sinceISO)
+	}
+
 	if err != nil {
 		if retryAfter > 0 {
 			rateLimitUntil := now + int64(retryAfter)*1000
@@ -341,7 +544,7 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 			account.RefreshToken = newRT
 			account.ClientID = &usedCID
 			account.LastCheckedAt = &now
-			return &SyncResult{Account: account}, nil
+			return &SyncResult{Account: account, Emails: []EmailSummaryDTO{}, AccessToken: accessToken, ExpiresIn: expiresIn, Error: err.Error()}, nil
 		}
 
 		_ = model.UpdateAccountSyncResult(account.ID, map[string]interface{}{
@@ -353,7 +556,7 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 		account.RefreshToken = newRT
 		account.ClientID = &usedCID
 		account.LastCheckedAt = &now
-		return &SyncResult{Account: account}, nil
+		return &SyncResult{Account: account, Emails: []EmailSummaryDTO{}, AccessToken: accessToken, ExpiresIn: expiresIn, Error: err.Error()}, nil
 	}
 
 	latestCode := ""
@@ -364,8 +567,15 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 	if account.LatestCodeTime != nil {
 		latestCodeTime = *account.LatestCodeTime
 	}
+	maxReceivedAt := sinceISO
+	if account.LastEmailReceivedAt != nil && *account.LastEmailReceivedAt > maxReceivedAt {
+		maxReceivedAt = *account.LastEmailReceivedAt
+	}
 
 	emailsToSave := make([]model.Email, 0, len(messages))
+	summaries := make([]EmailSummaryDTO, 0, len(messages))
+	lowerEmail := strings.ToLower(account.Email)
+
 	for _, m := range messages {
 		htmlContent := ""
 		if m.Body != nil {
@@ -378,11 +588,12 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 			dateStr = time.Now().UTC().Format(time.RFC3339)
 		}
 
-		if code != "" {
-			if latestCodeTime == "" || dateStr >= latestCodeTime {
-				latestCode = code
-				latestCodeTime = dateStr
-			}
+		if code != "" && (latestCodeTime == "" || dateStr >= latestCodeTime) {
+			latestCode = code
+			latestCodeTime = dateStr
+		}
+		if dateStr > maxReceivedAt {
+			maxReceivedAt = dateStr
 		}
 
 		senderName := ""
@@ -396,6 +607,14 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 		if m.IsJunk {
 			junkVal = 1
 		}
+		readVal := 0
+		if m.IsRead {
+			readVal = 1
+		}
+		hasBodyVal := 0
+		if htmlContent != "" {
+			hasBodyVal = 1
+		}
 
 		var rawHeadersStr *string
 		if len(m.InternetMessageHeaders) > 0 {
@@ -406,14 +625,20 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 
 		var codePtr *string
 		if code != "" {
-			codePtr = &code
+			c := code
+			codePtr = &c
+		}
+
+		subject := m.Subject
+		if subject == "" {
+			subject = "(无主题)"
 		}
 
 		emailsToSave = append(emailsToSave, model.Email{
 			ID:            m.ID,
 			UserID:        account.UserID,
-			AccountEmail:  strings.ToLower(account.Email),
-			Subject:       m.Subject,
+			AccountEmail:  lowerEmail,
+			Subject:       subject,
 			SenderName:    senderName,
 			SenderAddress: senderAddress,
 			ReceivedAt:    dateStr,
@@ -421,48 +646,340 @@ func DoSyncAccountMail(account *model.Account) (*SyncResult, error) {
 			BodyHTML:      htmlContent,
 			ExtractedCode: codePtr,
 			IsJunk:        junkVal,
-			IsRead:        0,
+			IsRead:        readVal,
 			RawHeaders:    rawHeadersStr,
+		})
+
+		summaries = append(summaries, EmailSummaryDTO{
+			ID:            m.ID,
+			UserID:        account.UserID,
+			AccountEmail:  lowerEmail,
+			Subject:       subject,
+			SenderName:    senderName,
+			SenderAddress: senderAddress,
+			ReceivedAt:    dateStr,
+			BodyPreview:   m.BodyPreview,
+			HasBody:       hasBodyVal,
+			ExtractedCode: codePtr,
+			IsJunk:        junkVal,
+			IsRead:        readVal,
 		})
 	}
 
-	// 批量保存邮件
 	if len(emailsToSave) > 0 {
 		_ = model.SaveEmailsBatch(emailsToSave)
 	}
 
 	status := "active"
 	if len(messages) == 0 {
-		status = "empty"
+		if sinceISO != "" && (account.Status == "active" || account.Status == "empty") {
+			status = account.Status
+		} else if sinceISO == "" {
+			status = "empty"
+		}
 	}
 
-	updates := map[string]interface{}{
-		"refresh_token":   newRT,
-		"client_id":       usedCID,
-		"status":          status,
-		"last_checked_at": now,
-		"unread_count":    len(messages),
-		"dead_reason":     nil,
-	}
-	if latestCode != "" {
-		updates["latest_code"] = latestCode
-		updates["latest_code_time"] = latestCodeTime
-		account.LatestCode = &latestCode
-		account.LatestCodeTime = &latestCodeTime
+	unreadCount := account.UnreadCount
+	if len(emailsToSave) > 0 {
+		if cnt, cntErr := model.CountUnreadForAccount(account.UserID, lowerEmail); cntErr == nil {
+			unreadCount = cnt
+		}
 	}
 
-	_ = model.UpdateAccountSyncResult(account.ID, updates)
+	prevWatermark := ""
+	if account.LastEmailReceivedAt != nil {
+		prevWatermark = *account.LastEmailReceivedAt
+	}
+	prevCode := ""
+	if account.LatestCode != nil {
+		prevCode = *account.LatestCode
+	}
+	statusChanged := status != account.Status || account.DeadReason != nil || account.RateLimitUntil != nil
+	watermarkChanged := maxReceivedAt != "" && maxReceivedAt != prevWatermark
+	codeChanged := latestCode != prevCode
+	throttleExpired := account.LastCheckedAt == nil || (now-*account.LastCheckedAt >= accountNoopWriteThrottleMs)
+	shouldWrite := rtChanged || (usedCID != prefCID) || statusChanged || watermarkChanged || codeChanged || len(emailsToSave) > 0 || throttleExpired
+
+	if shouldWrite {
+		updates := map[string]interface{}{
+			"refresh_token":    newRT,
+			"client_id":        usedCID,
+			"status":           status,
+			"last_checked_at":  now,
+			"unread_count":     unreadCount,
+			"dead_reason":      nil,
+			"rate_limit_until": nil,
+		}
+		if maxReceivedAt != "" {
+			updates["last_email_received_at"] = maxReceivedAt
+		}
+		if latestCode != "" {
+			updates["latest_code"] = latestCode
+			updates["latest_code_time"] = latestCodeTime
+		}
+		_ = model.UpdateAccountSyncResult(account.ID, updates)
+	}
 
 	account.RefreshToken = newRT
 	account.ClientID = &usedCID
 	account.Status = status
 	account.LastCheckedAt = &now
-	account.UnreadCount = len(messages)
+	account.DeadReason = nil
+	account.RateLimitUntil = nil
+	account.UnreadCount = unreadCount
+	if maxReceivedAt != "" {
+		wm := maxReceivedAt
+		account.LastEmailReceivedAt = &wm
+	}
+	if latestCode != "" {
+		lc := latestCode
+		lct := latestCodeTime
+		account.LatestCode = &lc
+		account.LatestCodeTime = &lct
+	}
 
 	return &SyncResult{
 		Account:         account,
+		Emails:          summaries,
 		NewRefreshToken: newRT,
+		AccessToken:     accessToken,
+		ExpiresIn:       expiresIn,
 		ClientID:        usedCID,
-		MessagesCount:   len(messages),
+		MessagesCount:   len(summaries),
+		DBSkipped:       !shouldWrite && len(emailsToSave) == 0,
 	}, nil
+}
+
+type RemoteTokenUpdate struct {
+	AccessToken string `json:"access_token"`
+	ExpiresIn   int    `json:"expires_in"`
+}
+
+type PendingRemoteItem struct {
+	ID           string `json:"id"`
+	AccountEmail string `json:"account_email"`
+}
+
+type RemoteSyncSummary struct {
+	Attempted                int                          `json:"attempted"`
+	Succeeded                int                          `json:"succeeded"`
+	Failed                   int                          `json:"failed"`
+	Skipped                  int                          `json:"skipped,omitempty"`
+	PermissionDeniedAccounts []string                     `json:"permission_denied_accounts"`
+	RateLimitedAccounts      []string                     `json:"rate_limited_accounts"`
+	PendingIDs               []string                     `json:"pending_ids"`
+	PendingItems             []PendingRemoteItem          `json:"pending_items"`
+	NewAccessTokens          map[string]RemoteTokenUpdate `json:"new_access_tokens,omitempty"`
+}
+
+// SyncRemoteEmailsAction 使用 Graph POST /$batch (20封/批) 同步远端已读或删除
+func SyncRemoteEmailsAction(
+	userID string,
+	targets []PendingRemoteItem,
+	actionType string, // "read" | "delete"
+	isRead bool,
+	accessTokens map[string]string,
+) RemoteSyncSummary {
+	summary := RemoteSyncSummary{
+		Attempted:                len(targets),
+		PermissionDeniedAccounts: []string{},
+		RateLimitedAccounts:      []string{},
+		PendingIDs:               []string{},
+		PendingItems:             []PendingRemoteItem{},
+		NewAccessTokens:          map[string]RemoteTokenUpdate{},
+	}
+	if len(targets) == 0 {
+		return summary
+	}
+
+	grouped := make(map[string][]string)
+	emails := make([]string, 0)
+	for _, t := range targets {
+		low := strings.ToLower(strings.TrimSpace(t.AccountEmail))
+		if _, ok := grouped[low]; !ok {
+			emails = append(emails, low)
+		}
+		grouped[low] = append(grouped[low], t.ID)
+	}
+
+	accounts, _ := model.GetAccountsByEmails(userID, emails)
+	accountByEmail := make(map[string]*model.Account, len(accounts))
+	for i := range accounts {
+		accountByEmail[strings.ToLower(accounts[i].Email)] = &accounts[i]
+	}
+
+	permDenied := make(map[string]struct{})
+	rateLimited := make(map[string]struct{})
+
+	for accEmail, msgIDs := range grouped {
+		acc, ok := accountByEmail[accEmail]
+		if !ok || acc.Status == "dead" {
+			summary.Skipped += len(msgIDs)
+			continue
+		}
+
+		token := ""
+		fromCache := false
+		if accessTokens != nil {
+			if t := accessTokens[acc.ID]; t != "" {
+				token = t
+				fromCache = true
+			} else if t := accessTokens[accEmail]; t != "" {
+				token = t
+				fromCache = true
+			}
+		}
+		if token == "" {
+			if cached, ok := getCachedToken(acc.ID); ok {
+				token = cached.accessToken
+				fromCache = true
+			}
+		}
+
+		refreshAccountToken := func() bool {
+			prefCID := ""
+			if acc.ClientID != nil {
+				prefCID = *acc.ClientID
+			}
+			res, _ := DoRefreshToken(acc.RefreshToken, prefCID)
+			if res == nil || !res.Success {
+				return false
+			}
+			token = res.AccessToken
+			fromCache = false
+			setCachedToken(acc.ID, res.AccessToken, res.ExpiresIn, res.ClientID)
+			summary.NewAccessTokens[acc.ID] = RemoteTokenUpdate{
+				AccessToken: res.AccessToken,
+				ExpiresIn:   res.ExpiresIn,
+			}
+			if res.NewRefreshToken != "" && res.NewRefreshToken != acc.RefreshToken {
+				_ = model.UpdateAccountSyncResult(acc.ID, map[string]interface{}{
+					"refresh_token": res.NewRefreshToken,
+					"client_id":     res.ClientID,
+				})
+			}
+			return true
+		}
+
+		if token == "" && !refreshAccountToken() {
+			summary.Failed += len(msgIDs)
+			continue
+		}
+
+		stopAccount := false
+		const batchLimit = 20
+		for i := 0; i < len(msgIDs); i += batchLimit {
+			end := i + batchLimit
+			if end > len(msgIDs) {
+				end = len(msgIDs)
+			}
+			chunk := msgIDs[i:end]
+			if stopAccount {
+				summary.Failed += len(chunk)
+				continue
+			}
+
+			doBatch := func(tok string) (int, []struct {
+				ID     string `json:"id"`
+				Status int    `json:"status"`
+			}) {
+				reqs := make([]map[string]interface{}, 0, len(chunk))
+				for idx, mid := range chunk {
+					encID := url.PathEscape(mid)
+					if actionType == "read" {
+						reqs = append(reqs, map[string]interface{}{
+							"id":      strconv.Itoa(idx),
+							"method":  "PATCH",
+							"url":     "/me/messages/" + encID + "?$select=id,isRead",
+							"headers": map[string]string{"Content-Type": "application/json"},
+							"body":    map[string]bool{"isRead": isRead},
+						})
+					} else {
+						reqs = append(reqs, map[string]interface{}{
+							"id":     strconv.Itoa(idx),
+							"method": "DELETE",
+							"url":    "/me/messages/" + encID,
+						})
+					}
+				}
+				payloadBytes, _ := json.Marshal(map[string]interface{}{"requests": reqs})
+				req, err := http.NewRequest("POST", "https://graph.microsoft.com/v1.0/$batch", bytes.NewReader(payloadBytes))
+				if err != nil {
+					return 500, nil
+				}
+				req.Header.Set("Authorization", "Bearer "+tok)
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Accept", "application/json")
+
+				resp, err := httpClient.Do(req)
+				if err != nil {
+					return 500, nil
+				}
+				defer resp.Body.Close()
+				raw, _ := io.ReadAll(resp.Body)
+				var parsed struct {
+					Responses []struct {
+						ID     string `json:"id"`
+						Status int    `json:"status"`
+					} `json:"responses"`
+				}
+				_ = json.Unmarshal(raw, &parsed)
+				return resp.StatusCode, parsed.Responses
+			}
+
+			statusCode, responses := doBatch(token)
+			if statusCode == http.StatusUnauthorized && fromCache {
+				clearCachedToken(acc.ID)
+				if refreshAccountToken() {
+					statusCode, responses = doBatch(token)
+				}
+			}
+
+			if statusCode == http.StatusTooManyRequests {
+				rateLimited[accEmail] = struct{}{}
+				summary.Failed += len(chunk)
+				stopAccount = true
+				continue
+			}
+			if statusCode == http.StatusForbidden {
+				permDenied[accEmail] = struct{}{}
+				summary.Failed += len(chunk)
+				stopAccount = true
+				continue
+			}
+			if statusCode < 200 || statusCode >= 300 || len(responses) == 0 {
+				summary.Failed += len(chunk)
+				continue
+			}
+
+			statusByIdx := make(map[string]int, len(responses))
+			for _, r := range responses {
+				statusByIdx[r.ID] = r.Status
+			}
+			for idx := range chunk {
+				st := statusByIdx[strconv.Itoa(idx)]
+				if (st >= 200 && st < 300) || st == http.StatusNotFound {
+					summary.Succeeded++
+				} else if st == http.StatusForbidden {
+					permDenied[accEmail] = struct{}{}
+					summary.Failed++
+					stopAccount = true
+				} else if st == http.StatusTooManyRequests {
+					rateLimited[accEmail] = struct{}{}
+					summary.Failed++
+					stopAccount = true
+				} else {
+					summary.Failed++
+				}
+			}
+		}
+	}
+
+	for accEmail := range permDenied {
+		summary.PermissionDeniedAccounts = append(summary.PermissionDeniedAccounts, accEmail)
+	}
+	for accEmail := range rateLimited {
+		summary.RateLimitedAccounts = append(summary.RateLimitedAccounts, accEmail)
+	}
+	return summary
 }

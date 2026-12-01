@@ -1,6 +1,6 @@
 <template>
   <div class="flex flex-col h-full bg-white dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800">
-    <!-- 顶部搜索栏与刷新 -->
+    <!-- 顶部搜索栏、过滤 Tab 与一键/批量操作条 -->
     <div class="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
       <div class="flex items-center space-x-2">
         <div class="relative flex-1">
@@ -53,23 +53,139 @@
           </span>
         </button>
       </div>
+
+      <!-- 快捷一键操作条 (非多选态) -->
+      <div
+        v-if="!selectionActive"
+        class="flex items-center justify-between gap-1.5 pt-0.5 text-[11px]"
+      >
+        <button
+          @click="enterSelectionMode"
+          :disabled="filteredMails.length === 0 || isBatchBusy"
+          class="px-2 py-1 rounded-md border border-zinc-200 dark:border-zinc-700/80 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition disabled:opacity-40 flex items-center space-x-1"
+          title="开启批量勾选模式（支持 Shift 连选）"
+          data-testid="enter-batch-mode"
+        >
+          <span>☑</span>
+          <span>批量选择</span>
+        </button>
+
+        <div class="flex items-center space-x-1.5">
+          <button
+            @click="triggerMarkAllRead"
+            :disabled="filteredUnreadCount === 0 || isBatchBusy"
+            class="px-2 py-1 rounded-md border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition disabled:opacity-40 font-medium"
+            :title="`将当前筛选视图中全部 ${filteredUnreadCount} 封未读邮件标记为已读（同步远端）`"
+            data-testid="mark-all-read-btn"
+          >
+            ✓ 一键已读<span v-if="filteredUnreadCount > 0" class="ml-0.5 font-mono">({{ filteredUnreadCount }})</span>
+          </button>
+
+          <button
+            @click="triggerDeleteAll"
+            :disabled="filteredMails.length === 0 || isBatchBusy"
+            class="px-2 py-1 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition disabled:opacity-40 font-medium"
+            :title="`删除当前筛选视图中的全部 ${filteredMails.length} 封邮件（同步远端）`"
+            data-testid="delete-all-btn"
+          >
+            🗑 一键删除
+          </button>
+        </div>
+      </div>
+
+      <!-- 批量多选工具条 (多选态) -->
+      <div
+        v-else
+        class="p-2 rounded-lg bg-blue-50/90 dark:bg-blue-950/50 border border-blue-200 dark:border-blue-900/70 space-y-1.5 text-[11px]"
+        data-testid="batch-action-bar"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <label class="flex items-center space-x-1.5 cursor-pointer select-none text-blue-800 dark:text-blue-200 font-medium">
+            <input
+              type="checkbox"
+              :checked="allDisplayedSelected"
+              :indeterminate="someDisplayedSelected"
+              @change="toggleSelectDisplayed"
+              class="w-3.5 h-3.5 rounded accent-blue-600 cursor-pointer"
+              data-testid="batch-select-all"
+            />
+            <span>已选 <b class="font-mono">{{ selectedCount }}</b> / {{ filteredMails.length }}</span>
+          </label>
+
+          <div class="flex items-center space-x-2">
+            <button
+              v-if="filteredMails.length > displayedMails.length && selectedCount < filteredMails.length"
+              @click="selectAllFiltered"
+              class="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+            >
+              全选 {{ filteredMails.length }} 封
+            </button>
+            <button
+              @click="exitSelectionMode"
+              class="text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              data-testid="exit-batch-mode"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+
+        <div class="flex items-center space-x-1.5">
+          <button
+            @click="triggerBatchRead(true)"
+            :disabled="selectedCount === 0 || isBatchBusy"
+            class="flex-1 py-1 px-2 rounded bg-white dark:bg-zinc-900 border border-blue-200 dark:border-blue-800 text-blue-700 dark:text-blue-300 hover:bg-blue-100/70 dark:hover:bg-blue-900/50 transition disabled:opacity-40 font-medium"
+            data-testid="batch-mark-read-btn"
+          >
+            标为已读
+          </button>
+          <button
+            @click="triggerBatchRead(false)"
+            :disabled="selectedCount === 0 || isBatchBusy"
+            class="flex-1 py-1 px-2 rounded bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 text-zinc-700 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition disabled:opacity-40 font-medium"
+            data-testid="batch-mark-unread-btn"
+          >
+            标为未读
+          </button>
+          <button
+            @click="triggerBatchDelete"
+            :disabled="selectedCount === 0 || isBatchBusy"
+            class="flex-1 py-1 px-2 rounded bg-rose-600 hover:bg-rose-700 text-white transition disabled:opacity-40 font-medium"
+            data-testid="batch-delete-btn"
+          >
+            删除 ({{ selectedCount }})
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 邮件卡片列表 -->
     <div class="flex-1 overflow-y-auto divide-y divide-zinc-100 dark:divide-zinc-800/60">
       <!-- 邮件卡片列表 (虚拟增量加载，保障海量邮件丝滑滑动) -->
       <div
-        v-for="mail in displayedMails"
+        v-for="(mail, idx) in displayedMails"
         :key="mail.id"
-        @click="$emit('select', mail)"
+        @click="handleCardClick(mail, idx, $event)"
         class="p-3 cursor-pointer transition select-none hover:bg-zinc-50 dark:hover:bg-zinc-900/80 group relative"
         :class="{
-          'bg-blue-50/50 dark:bg-blue-950/30 border-l-4 border-l-blue-600': selectedEmail?.id === mail.id,
+          'bg-blue-50/70 dark:bg-blue-950/40': selectedIds.has(mail.id),
+          'bg-blue-50/50 dark:bg-blue-950/30 border-l-4 border-l-blue-600': selectedEmail?.id === mail.id && !selectedIds.has(mail.id),
+          'border-l-4 border-l-blue-500': selectedIds.has(mail.id),
           'font-medium': !mail.is_read
         }"
       >
         <div class="flex items-start justify-between gap-2 mb-1">
           <div class="flex items-center space-x-2 truncate">
+            <!-- 多选复选框（多选态常显，常态悬停轻显） -->
+            <input
+              type="checkbox"
+              :checked="selectedIds.has(mail.id)"
+              @click.stop="handleCheckboxToggle(mail.id, idx, $event)"
+              class="w-3.5 h-3.5 rounded accent-blue-600 shrink-0 cursor-pointer transition-opacity"
+              :class="selectionActive ? 'opacity-100' : 'opacity-0 group-hover:opacity-100 w-0 group-hover:w-3.5'"
+              :aria-label="`选择邮件 ${mail.subject}`"
+            />
+
             <!-- 未读蓝点 -->
             <span
               v-if="!mail.is_read"
@@ -153,16 +269,27 @@ const props = defineProps<{
   emails: StoredEmail[];
   selectedEmail: StoredEmail | null;
   isRefreshing?: boolean;
+  isBatchBusy?: boolean;
+  scopeKey?: string;
 }>();
 
-defineEmits<{
+const emit = defineEmits<{
   (e: 'select', email: StoredEmail): void;
   (e: 'refresh-current'): void;
+  (e: 'batch-read', payload: { ids: string[]; isRead: boolean }): void;
+  (e: 'batch-delete', payload: { ids: string[] }): void;
+  (e: 'mark-all-read', payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }): void;
+  (e: 'delete-all', payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }): void;
 }>();
 
 const searchQuery = ref('');
 const subFilter = ref<'all' | 'unread' | 'code'>('all');
 const copiedId = ref<string | null>(null);
+
+// 批量选择状态
+const isSelectionMode = ref(false);
+const selectedIds = ref<Set<string>>(new Set());
+const lastClickedIdx = ref<number | null>(null);
 
 // 虚拟增量加载限制 (初始 50 封，按需递增)
 const displayLimit = ref(50);
@@ -174,14 +301,12 @@ const codeCount = computed(() => props.emails.filter(e => Boolean(e.extracted_co
 const filteredMails = computed(() => {
   let list = props.emails;
 
-  // 1. Tab 过滤
   if (subFilter.value === 'unread') {
     list = list.filter(e => !e.is_read);
   } else if (subFilter.value === 'code') {
     list = list.filter(e => Boolean(e.extracted_code));
   }
 
-  // 2. 搜索过滤
   if (searchQuery.value.trim()) {
     const q = searchQuery.value.toLowerCase().trim();
     list = list.filter(e =>
@@ -198,10 +323,148 @@ const filteredMails = computed(() => {
 });
 
 const displayedMails = computed(() => filteredMails.value.slice(0, displayLimit.value));
+const filteredUnreadMails = computed(() => filteredMails.value.filter(e => !e.is_read));
+const filteredUnreadCount = computed(() => filteredUnreadMails.value.length);
 
-watch([searchQuery, subFilter], () => {
-  displayLimit.value = 50;
+const selectionActive = computed(() => isSelectionMode.value || selectedIds.value.size > 0);
+const selectedCount = computed(() => selectedIds.value.size);
+
+const allDisplayedSelected = computed(() => {
+  if (displayedMails.value.length === 0) return false;
+  return displayedMails.value.every(m => selectedIds.value.has(m.id));
 });
+
+const someDisplayedSelected = computed(() => {
+  if (displayedMails.value.length === 0) return false;
+  let hits = 0;
+  for (const m of displayedMails.value) {
+    if (selectedIds.value.has(m.id)) hits++;
+  }
+  return hits > 0 && hits < displayedMails.value.length;
+});
+
+// 切换视图作用域、子过滤或搜索词时自动清空选中，防止误操作不可见邮件
+watch([() => props.scopeKey, searchQuery, subFilter], () => {
+  displayLimit.value = 50;
+  exitSelectionMode();
+});
+
+// 当邮件被删除或移出当前列表时自动清理失效选中 ID
+watch(filteredMails, (list) => {
+  if (selectedIds.value.size === 0) return;
+  const validSet = new Set(list.map(m => m.id));
+  const next = new Set<string>();
+  let changed = false;
+  for (const id of selectedIds.value) {
+    if (validSet.has(id)) {
+      next.add(id);
+    } else {
+      changed = true;
+    }
+  }
+  if (changed) {
+    selectedIds.value = next;
+  }
+});
+
+function enterSelectionMode() {
+  isSelectionMode.value = true;
+}
+
+function exitSelectionMode() {
+  isSelectionMode.value = false;
+  selectedIds.value = new Set();
+  lastClickedIdx.value = null;
+}
+
+function handleCheckboxToggle(id: string, idx: number, evt: MouseEvent) {
+  isSelectionMode.value = true;
+  const next = new Set(selectedIds.value);
+
+  if (evt.shiftKey && lastClickedIdx.value !== null) {
+    const start = Math.min(lastClickedIdx.value, idx);
+    const end = Math.max(lastClickedIdx.value, idx);
+    const shouldSelect = !next.has(id);
+    for (let i = start; i <= end; i++) {
+      const m = displayedMails.value[i];
+      if (m) {
+        if (shouldSelect) next.add(m.id);
+        else next.delete(m.id);
+      }
+    }
+  } else {
+    if (next.has(id)) {
+      next.delete(id);
+    } else {
+      next.add(id);
+    }
+  }
+
+  lastClickedIdx.value = idx;
+  selectedIds.value = next;
+}
+
+function handleCardClick(mail: StoredEmail, idx: number, evt: MouseEvent) {
+  if (isSelectionMode.value) {
+    handleCheckboxToggle(mail.id, idx, evt);
+    return;
+  }
+  emit('select', mail);
+}
+
+function toggleSelectDisplayed() {
+  const next = new Set(selectedIds.value);
+  if (allDisplayedSelected.value) {
+    for (const m of displayedMails.value) {
+      next.delete(m.id);
+    }
+  } else {
+    for (const m of displayedMails.value) {
+      next.add(m.id);
+    }
+  }
+  selectedIds.value = next;
+}
+
+function selectAllFiltered() {
+  selectedIds.value = new Set(filteredMails.value.map(m => m.id));
+}
+
+function triggerBatchRead(isRead: boolean) {
+  const ids = Array.from(selectedIds.value);
+  if (ids.length === 0) return;
+  emit('batch-read', { ids, isRead });
+  exitSelectionMode();
+}
+
+function triggerBatchDelete() {
+  const ids = Array.from(selectedIds.value);
+  if (ids.length === 0) return;
+  emit('batch-delete', { ids });
+  exitSelectionMode();
+}
+
+function triggerMarkAllRead() {
+  const unreadIds = filteredUnreadMails.value.map(m => m.id);
+  if (unreadIds.length === 0) return;
+  emit('mark-all-read', {
+    subFilter: subFilter.value,
+    search: searchQuery.value.trim(),
+    targetIds: unreadIds,
+    count: unreadIds.length,
+  });
+}
+
+function triggerDeleteAll() {
+  const allIds = filteredMails.value.map(m => m.id);
+  if (allIds.length === 0) return;
+  emit('delete-all', {
+    subFilter: subFilter.value,
+    search: searchQuery.value.trim(),
+    targetIds: allIds,
+    count: allIds.length,
+  });
+}
 
 function quickCopy(code: string, id: string) {
   navigator.clipboard.writeText(code);

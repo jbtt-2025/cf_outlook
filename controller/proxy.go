@@ -34,6 +34,7 @@ type MailListProxyRequest struct {
 	ClientID     string `json:"client_id,omitempty"`
 	Top          int    `json:"top,omitempty"`
 	IncludeJunk  *bool  `json:"include_junk,omitempty"`
+	Since        string `json:"since,omitempty"`
 }
 
 func MailListProxy(c *gin.Context) {
@@ -73,7 +74,7 @@ func MailListProxy(c *gin.Context) {
 		top = 25
 	}
 
-	messages, retryAfter, err := service.FetchMailMessages(accessToken, top, includeJunk)
+	messages, retryAfter, _, err := service.FetchMailMessagesIncremental(accessToken, top, includeJunk, req.Since)
 	if err != nil {
 		status := http.StatusInternalServerError
 		if retryAfter > 0 {

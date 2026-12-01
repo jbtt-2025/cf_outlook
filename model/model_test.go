@@ -145,7 +145,7 @@ func TestModelFullFlow(t *testing.T) {
 	}
 
 	// 标记已读
-	if err := UpdateEmailReadStatus("usr_01", "em_01", true); err != nil {
+	if _, err := UpdateEmailReadStatus("usr_01", "em_01", true); err != nil {
 		t.Fatalf("UpdateEmailReadStatus failed: %v", err)
 	}
 

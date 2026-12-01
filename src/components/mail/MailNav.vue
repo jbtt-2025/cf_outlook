@@ -69,8 +69,14 @@
     <div class="mx-3 my-2 p-3 bg-white dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 rounded-lg space-y-2">
       <div class="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
         <span>账号状态</span>
-        <span v-if="runningJobs > 0" class="text-blue-500 text-[10px] animate-pulse">
+        <span v-if="syncProgress?.active && syncProgress.total > 0" class="text-blue-500 text-[10px] animate-pulse font-mono">
+          SSE {{ Math.min(syncProgress.completed, syncProgress.total) }}/{{ syncProgress.total }}
+        </span>
+        <span v-else-if="runningJobs > 0" class="text-blue-500 text-[10px] animate-pulse">
           {{ runningJobs }} 个任务运行中
+        </span>
+        <span v-else-if="syncProgress?.pausedByVisibility" class="text-amber-500 text-[10px]" title="标签页位于后台，已暂停轮询以节省配额">
+          省流待机
         </span>
       </div>
       <div class="grid grid-cols-2 gap-2 text-xs">
@@ -209,6 +215,7 @@ const props = defineProps<{
   concurrency: number;
   pollInterval: number; // 轮询周期（秒）
   runningJobs: number;
+  syncProgress?: { active: boolean; completed: number; total: number; pausedByVisibility: boolean };
 }>();
 
 defineEmits<{

@@ -132,4 +132,125 @@ func TestAPIIntegration(t *testing.T) {
 	if len(accs) != 2 {
 		t.Fatalf("expected 2 accounts, got %d", len(accs))
 	}
+
+	// 7. 注入测试邮件并验证 /api/bootstrap 元数据分离与 /api/emails/:id 按需正文加载
+	userObj := regRes["user"].(map[string]interface{})
+	userID := userObj["id"].(string)
+	codeStr := "739201"
+	headersStr := `[{"name":"From","value":"noreply@openai.com"}]`
+	err := model.SaveEmailsBatch([]model.Email{
+		{
+			ID:            "go_mail_1",
+			UserID:        userID,
+			AccountEmail:  "user1@outlook.com",
+			Subject:       "Verification code 739201",
+			SenderName:    "OpenAI",
+			SenderAddress: "noreply@openai.com",
+			ReceivedAt:    "2026-12-01T01:00:00Z",
+			BodyPreview:   "Code is 739201",
+			BodyHTML:      "<h1>739201</h1>",
+			ExtractedCode: &codeStr,
+			IsJunk:        0,
+			IsRead:        0,
+			RawHeaders:    &headersStr,
+		},
+		{
+			ID:            "go_mail_2",
+			UserID:        userID,
+			AccountEmail:  "user1@outlook.com",
+			Subject:       "Junk promo",
+			SenderName:    "Spam",
+			SenderAddress: "spam@test.com",
+			ReceivedAt:    "2026-12-01T02:00:00Z",
+			BodyPreview:   "Discount",
+			BodyHTML:      "<p>Discount</p>",
+			IsJunk:        1,
+			IsRead:        0,
+		},
+	})
+	if err != nil {
+		t.Fatalf("SaveEmailsBatch failed: %v", err)
+	}
+
+	// 7.1 GET /api/bootstrap 返回轻量元数据 (不含 body_html)
+	req = httptest.NewRequest("GET", "/api/bootstrap", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("bootstrap failed, code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var bootRes map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &bootRes)
+	bootEmails := bootRes["emails"].([]interface{})
+	if len(bootEmails) != 2 {
+		t.Fatalf("expected 2 emails in bootstrap, got %d", len(bootEmails))
+	}
+	firstBootMail := bootEmails[0].(map[string]interface{})
+	if _, hasHTML := firstBootMail["body_html"]; hasHTML {
+		t.Fatalf("bootstrap emails must omit body_html for CPU/bandwidth savings")
+	}
+
+	// 7.2 GET /api/emails/go_mail_1 按需返回完整正文
+	req = httptest.NewRequest("GET", "/api/emails/go_mail_1", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("get email detail failed, code = %d", w.Code)
+	}
+	var detailRes map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &detailRes)
+	detailMail := detailRes["email"].(map[string]interface{})
+	if detailMail["body_html"] != "<h1>739201</h1>" {
+		t.Fatalf("unexpected detail body_html: %v", detailMail["body_html"])
+	}
+
+	// 8. POST /api/emails/batch-read (一键筛选已读：仅 inbox)
+	batchReadPayload := map[string]interface{}{
+		"filter": map[string]interface{}{
+			"account_email": "user1@outlook.com",
+			"folder":        "inbox",
+		},
+		"is_read":     true,
+		"sync_remote": false,
+	}
+	brBytes, _ := json.Marshal(batchReadPayload)
+	req = httptest.NewRequest("POST", "/api/emails/batch-read", bytes.NewReader(brBytes))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("batch-read failed, code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var brRes map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &brRes)
+	if int(brRes["affected_count"].(float64)) != 1 {
+		t.Fatalf("expected affected_count=1, got %v", brRes["affected_count"])
+	}
+
+	// 9. POST /api/emails/batch-delete (批量删除 + 推进水位线)
+	batchDelPayload := map[string]interface{}{
+		"ids":         []string{"go_mail_1", "go_mail_2"},
+		"sync_remote": false,
+	}
+	bdBytes, _ := json.Marshal(batchDelPayload)
+	req = httptest.NewRequest("POST", "/api/emails/batch-delete", bytes.NewReader(bdBytes))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+token)
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("batch-delete failed, code = %d, body = %s", w.Code, w.Body.String())
+	}
+	var bdRes map[string]interface{}
+	_ = json.Unmarshal(w.Body.Bytes(), &bdRes)
+	if int(bdRes["affected_count"].(float64)) != 2 {
+		t.Fatalf("expected affected_count=2, got %v", bdRes["affected_count"])
+	}
+	accAfterDel, err := model.GetAccountByID(userID, userID+"_user1@outlook.com")
+	if err != nil || accAfterDel.LastEmailReceivedAt == nil || *accAfterDel.LastEmailReceivedAt != "2026-12-01T02:00:00Z" {
+		t.Fatalf("expected watermark 2026-12-01T02:00:00Z after delete, got %+v", accAfterDel)
+	}
 }
