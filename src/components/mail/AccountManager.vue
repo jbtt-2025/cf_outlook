@@ -16,7 +16,7 @@
         <button
           @click="$emit('retry-pending')"
           :disabled="retryableCount === 0 || (runningJobs || 0) > 0"
-          class="px-2.5 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg transition disabled:opacity-40 flex items-center gap-1.5 shrink-0 font-medium"
+          class="min-w-[168px] justify-center px-2.5 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg transition disabled:opacity-40 flex items-center gap-1.5 shrink-0 font-medium tabular-nums"
           title="仅补刷待定、临时报错和限流的账号（跳过已正常与已失效账号）"
           data-testid="retry-pending-manager-btn"
         >
@@ -28,7 +28,7 @@
         <button
           @click="copyAllFilteredEmails"
           :disabled="filteredList.length === 0"
-          class="px-2.5 py-1.5 text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5 shrink-0"
+          class="min-w-[126px] justify-center px-2.5 py-1.5 text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5 shrink-0 tabular-nums"
           title="一键复制当前筛选出的所有邮箱账号（换行分隔）"
         >
           <span>📋</span>
@@ -68,105 +68,118 @@
       </div>
     </div>
 
-    <!-- 列表数据表格 -->
-    <div class="flex-1 overflow-auto">
-      <table class="w-full text-left text-xs border-collapse">
+    <!-- 列表数据表格（table-fixed + 固定列宽，彻底消除同步状态变化引起的页面抖动） -->
+    <div class="flex-1 overflow-auto [scrollbar-gutter:stable]">
+      <table class="w-full min-w-[1000px] table-fixed text-left text-xs border-collapse">
+        <colgroup>
+          <col class="w-[102px]" />
+          <col />
+          <col class="w-[108px]" />
+          <col class="w-[126px]" />
+          <col class="w-[84px]" />
+          <col class="w-[88px]" />
+          <col class="w-[116px]" />
+          <col class="w-[208px]" />
+        </colgroup>
         <thead class="bg-zinc-50 dark:bg-zinc-900/80 text-zinc-500 dark:text-zinc-400 sticky top-0 border-b border-zinc-200 dark:border-zinc-800 backdrop-blur-sm z-10">
           <tr>
-            <th class="py-2.5 px-4 font-semibold">状态</th>
-            <th class="py-2.5 px-4 font-semibold">邮箱账号</th>
-            <th class="py-2.5 px-4 font-semibold">最新提取验证码</th>
-            <th class="py-2.5 px-4 font-semibold">导入时间</th>
-            <th class="py-2.5 px-4 font-semibold">最后同步时间</th>
-            <th class="py-2.5 px-4 font-semibold">Client ID</th>
-            <th class="py-2.5 px-4 font-semibold">标签与注释</th>
-            <th class="py-2.5 px-4 font-semibold text-right">操作</th>
+            <th class="py-2.5 px-2.5 font-semibold">状态</th>
+            <th class="py-2.5 px-2.5 font-semibold">邮箱账号</th>
+            <th class="py-2.5 px-2.5 font-semibold">最新验证码</th>
+            <th class="py-2.5 px-2.5 font-semibold">导入时间</th>
+            <th class="py-2.5 px-2.5 font-semibold">最后同步</th>
+            <th class="py-2.5 px-2.5 font-semibold">Client ID</th>
+            <th class="py-2.5 px-2.5 font-semibold">标签与注释</th>
+            <th class="py-2.5 px-2.5 font-semibold text-right">操作</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60 text-zinc-800 dark:text-zinc-200">
           <tr
             v-for="acc in paginatedList"
             :key="acc.id"
-            class="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition group"
+            class="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors group"
           >
-            <!-- 状态 -->
-            <td class="py-2.5 px-4 whitespace-nowrap">
+            <!-- 状态（固定宽高 + 统一 border，防止切换状态时行高/列宽抖动） -->
+            <td class="py-2.5 px-2.5 whitespace-nowrap">
               <span
-                class="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium"
+                class="inline-flex items-center justify-center gap-1 w-[82px] h-[22px] px-1.5 rounded-full text-[11px] font-medium border"
                 :class="getStatusBadgeClass(acc.status)"
                 :title="acc.dead_reason || ''"
               >
                 <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="getStatusDotColor(acc.status)"></span>
-                {{ getStatusText(acc.status) }}
+                <span class="truncate">{{ getStatusText(acc.status) }}</span>
               </span>
             </td>
 
             <!-- 邮箱账号（带一键快捷复制图标） -->
-            <td class="py-2.5 px-4 font-medium select-all">
-              <div class="flex items-center space-x-1.5">
-                <span class="font-mono text-zinc-900 dark:text-zinc-100">{{ acc.email }}</span>
+            <td class="py-2.5 px-2.5 font-medium select-all">
+              <div class="flex items-center space-x-1.5 h-[22px] min-w-0">
+                <span class="font-mono text-zinc-900 dark:text-zinc-100 truncate" :title="acc.email">{{ acc.email }}</span>
                 <button
                   @click.stop="copyEmail(acc.email)"
-                  class="p-1 text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 transition rounded hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                  class="p-0.5 text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 transition rounded hover:bg-zinc-100 dark:hover:bg-zinc-800 shrink-0"
                   :title="copiedEmail === acc.email ? '已复制！' : '一键复制此邮箱'"
                 >
                   <span v-if="copiedEmail === acc.email" class="text-emerald-500 font-bold text-xs">✔</span>
                   <span v-else class="text-xs">📋</span>
                 </button>
 
-                <span v-if="acc.unread_count" class="text-[10px] px-1.5 py-0.2 bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-full font-bold">
+                <span v-if="acc.unread_count" class="text-[10px] leading-none px-1.5 py-0.5 bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-full font-bold font-mono tabular-nums shrink-0">
                   {{ acc.unread_count }}
                 </span>
               </div>
-              <div v-if="acc.dead_reason" class="text-[10px] text-rose-500 dark:text-rose-400 truncate max-w-xs" :title="acc.dead_reason">
+              <div v-if="acc.dead_reason" class="text-[10px] leading-4 text-rose-500 dark:text-rose-400 truncate mt-0.5" :title="acc.dead_reason">
                 原因: {{ acc.dead_reason }}
               </div>
             </td>
 
-            <!-- 最新验证码 -->
-            <td class="py-2.5 px-4 font-mono">
-              <div v-if="acc.latest_code" class="inline-flex items-center space-x-1 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded text-blue-700 dark:text-blue-300 font-bold">
-                <span>⚡ {{ acc.latest_code }}</span>
-                <button
-                  @click="copy(acc.latest_code)"
-                  class="ml-1 text-[10px] opacity-70 hover:opacity-100"
-                  title="复制验证码"
-                >
-                  📋
-                </button>
+            <!-- 最新验证码（固定高度容器防行高跳动） -->
+            <td class="py-2.5 px-2.5 font-mono whitespace-nowrap">
+              <div class="h-[22px] flex items-center">
+                <div v-if="acc.latest_code" class="inline-flex items-center space-x-1 px-1.5 h-[22px] bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded text-blue-700 dark:text-blue-300 font-bold tabular-nums">
+                  <span>⚡ {{ acc.latest_code }}</span>
+                  <button
+                    @click="copy(acc.latest_code)"
+                    class="ml-0.5 text-[10px] opacity-70 hover:opacity-100"
+                    title="复制验证码"
+                  >
+                    📋
+                  </button>
+                </div>
+                <span v-else class="text-zinc-400 text-[11px]">-</span>
               </div>
-              <span v-else class="text-zinc-400 text-[11px]">-</span>
             </td>
 
-            <!-- 导入时间 (优先管理) -->
-            <td class="py-2.5 px-4 text-zinc-500 text-[11px] whitespace-nowrap font-mono" :title="acc.created_at ? new Date(acc.created_at).toLocaleString() : ''">
+            <!-- 导入时间 -->
+            <td class="py-2.5 px-2.5 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums" :title="acc.created_at ? new Date(acc.created_at).toLocaleString() : ''">
               {{ formatDateTime(acc.created_at) }}
             </td>
 
-            <!-- 最后同步时间 -->
-            <td class="py-2.5 px-4 text-zinc-500 text-[11px] whitespace-nowrap">
-              {{ acc.last_checked_at ? new Date(acc.last_checked_at).toLocaleTimeString() : '未检测' }}
+            <!-- 最后同步时间（固定 24h HH:mm:ss + 等宽数字，防宽度跳变） -->
+            <td class="py-2.5 px-2.5 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums">
+              {{ formatTime(acc.last_checked_at) }}
             </td>
 
             <!-- Client ID -->
-            <td class="py-2.5 px-4 font-mono text-[11px] text-zinc-400 truncate max-w-[120px]" :title="acc.client_id">
+            <td class="py-2.5 px-2.5 font-mono text-[11px] text-zinc-400 truncate" :title="acc.client_id">
               {{ acc.client_id ? acc.client_id.slice(0, 8) + '...' : '默认' }}
             </td>
 
             <!-- 标签与注释 (支持点击直接修改) -->
-            <td class="py-2.5 px-4">
+            <td class="py-2.5 px-2.5">
               <div class="flex flex-wrap items-center gap-1">
                 <span
                   v-for="tag in acc.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[10px] font-medium"
+                  class="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[10px] font-medium truncate max-w-[84px]"
+                  :title="tag"
                 >
                   {{ tag }}
                 </span>
                 <!-- 修改/添加标签按钮 -->
                 <button
                   @click.stop="openTagModal(acc)"
-                  class="px-1.5 py-0.5 text-[10px] rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition flex items-center gap-0.5"
+                  class="px-1.5 py-0.5 text-[10px] rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition flex items-center gap-0.5 shrink-0"
                   title="修改此账号的标签注释"
                 >
                   <span>🏷️</span>
@@ -176,32 +189,32 @@
             </td>
 
             <!-- 操作 -->
-            <td class="py-2.5 px-4 text-right whitespace-nowrap">
-              <div class="flex items-center justify-end space-x-1.5">
+            <td class="py-2.5 px-2.5 text-right whitespace-nowrap">
+              <div class="flex items-center justify-end space-x-1">
                 <button
                   @click="copyEmail(acc.email)"
-                  class="px-2 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
+                  class="min-w-[58px] text-center px-1.5 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
                   title="一键复制该邮箱地址"
                 >
                   {{ copiedEmail === acc.email ? '已复制 ✔' : '复制邮箱' }}
                 </button>
                 <button
                   @click="$emit('check-one', acc.id)"
-                  class="px-2 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
+                  class="px-1.5 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
                   title="单独拉取该账号"
                 >
                   同步
                 </button>
                 <button
                   @click="copy(acc.refresh_token)"
-                  class="px-2 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
+                  class="px-1.5 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
                   title="复制当前最新 Token"
                 >
-                  复制 Token
+                  Token
                 </button>
                 <button
                   @click="$emit('delete', acc.id)"
-                  class="px-2 py-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded text-[11px] transition"
+                  class="px-1.5 py-1 text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/40 rounded text-[11px] transition"
                   title="删除该账号"
                 >
                   删除
@@ -508,6 +521,9 @@ const filteredList = computed(() => {
   if (statusFilter.value !== 'all') {
     if (statusFilter.value === 'active') {
       list = list.filter(a => a.status === 'active' || a.status === 'empty');
+    } else if (statusFilter.value === 'idle') {
+      // 补刷期间正在拉取的账号保持在待定列表中，防止整页瞬间闪空抖动
+      list = list.filter(a => a.status === 'idle' || a.status === 'fetching' || a.status === 'refreshing');
     } else {
       list = list.filter(a => a.status === statusFilter.value);
     }
@@ -522,21 +538,27 @@ const filteredList = computed(() => {
     );
   }
 
-  // 排序：默认优先按导入时间 (created_at 降序)
+  // 排序：附带 email 次级稳定键，避免同批次导入相同时间戳在同步刷新时顺序乱跳
   list.sort((a, b) => {
+    let diff = 0;
     switch (sortBy.value) {
       case 'created_asc':
-        return (a.created_at || 0) - (b.created_at || 0);
+        diff = (a.created_at || 0) - (b.created_at || 0);
+        break;
       case 'last_checked_desc':
-        return (b.last_checked_at || 0) - (a.last_checked_at || 0);
+        diff = (b.last_checked_at || 0) - (a.last_checked_at || 0);
+        break;
       case 'email_asc':
         return a.email.localeCompare(b.email);
       case 'unread_desc':
-        return (b.unread_count || 0) - (a.unread_count || 0);
+        diff = (b.unread_count || 0) - (a.unread_count || 0);
+        break;
       case 'created_desc':
       default:
-        return (b.created_at || 0) - (a.created_at || 0);
+        diff = (b.created_at || 0) - (a.created_at || 0);
+        break;
     }
+    return diff !== 0 ? diff : a.email.localeCompare(b.email);
   });
 
   return list;
@@ -586,20 +608,29 @@ function formatDateTime(ts?: number) {
   return `${Y}-${M}-${D} ${h}:${m}`;
 }
 
+function formatTime(ts?: number) {
+  if (!ts) return '未检测';
+  const d = new Date(ts);
+  const h = String(d.getHours()).padStart(2, '0');
+  const m = String(d.getMinutes()).padStart(2, '0');
+  const s = String(d.getSeconds()).padStart(2, '0');
+  return `${h}:${m}:${s}`;
+}
+
 function getStatusBadgeClass(status: AccountStatus) {
   switch (status) {
     case 'active':
     case 'empty':
-      return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60';
+      return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border-emerald-200 dark:border-emerald-900/60';
     case 'fetching':
     case 'refreshing':
-      return 'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border border-purple-200 dark:border-purple-900/60';
+      return 'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border-purple-200 dark:border-purple-900/60';
     case 'dead':
-      return 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border border-rose-200 dark:border-rose-900/60';
+      return 'bg-rose-50 text-rose-700 dark:bg-rose-950/50 dark:text-rose-300 border-rose-200 dark:border-rose-900/60';
     case 'rate_limited':
-      return 'bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-300 border border-orange-200 dark:border-orange-900/60';
+      return 'bg-orange-50 text-orange-700 dark:bg-orange-950/50 dark:text-orange-300 border-orange-200 dark:border-orange-900/60';
     default:
-      return 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400';
+      return 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 border-zinc-200 dark:border-zinc-700';
   }
 }
 

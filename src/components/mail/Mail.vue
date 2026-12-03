@@ -14,9 +14,9 @@
       <div class="flex items-center space-x-2.5">
         <!-- 统计微标 -->
         <div class="hidden md:flex items-center space-x-2 text-xs text-zinc-500 mr-2">
-          <span>总邮箱: <b class="text-zinc-800 dark:text-zinc-200 font-mono">{{ accounts.length }}</b></span>
+          <span>总邮箱: <b class="text-zinc-800 dark:text-zinc-200 font-mono tabular-nums">{{ accounts.length }}</b></span>
           <span>·</span>
-          <span>总邮件: <b class="text-zinc-800 dark:text-zinc-200 font-mono">{{ allEmails.length }}</b></span>
+          <span>总邮件: <b class="text-zinc-800 dark:text-zinc-200 font-mono tabular-nums">{{ allEmails.length }}</b></span>
         </div>
 
         <!-- 用户登录与权限身份区域 -->
@@ -123,7 +123,7 @@
 
       <!-- 栏 2 & 3 主展示区 -->
       <template v-if="activeFolder === 'accounts'">
-        <div class="flex-1 h-full overflow-hidden">
+        <div class="flex-1 min-w-0 h-full overflow-hidden">
           <AccountManager
             :accounts="accounts"
             :runningJobs="runningJobs"
