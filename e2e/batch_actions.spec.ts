@@ -106,6 +106,9 @@ test.describe('Batch Read/Delete & Low-Request Bootstrap E2E', () => {
 
       if (url.pathname === '/api/emails/batch-read' && req.method() === 'POST') {
         const body = req.postDataJSON() || {};
+        if (!Array.isArray(body.ids) || body.ids.length === 0) {
+          await new Promise(r => setTimeout(r, 300));
+        }
         const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
           ? body.ids
           : serverEmails.filter(m => !m.is_read).map(m => m.id);
@@ -138,6 +141,9 @@ test.describe('Batch Read/Delete & Low-Request Bootstrap E2E', () => {
 
       if (url.pathname === '/api/emails/batch-delete' && req.method() === 'POST') {
         const body = req.postDataJSON() || {};
+        if (!Array.isArray(body.ids) || body.ids.length === 0) {
+          await new Promise(r => setTimeout(r, 300));
+        }
         const targetIds: string[] = Array.isArray(body.ids) && body.ids.length > 0
           ? body.ids
           : serverEmails.map(m => m.id);
@@ -205,10 +211,13 @@ test.describe('Batch Read/Delete & Low-Request Bootstrap E2E', () => {
     await page.getByTestId('batch-mark-unread-btn').click();
     await expect(page.locator('text=已标为未读 2 封邮件')).toBeVisible();
 
-    // 4. 测试「一键已读」
+    // 4. 测试「一键已读」与实时进度横幅展示
     await expect(page.getByTestId('mark-all-read-btn')).toContainText('(3)');
     await page.getByTestId('mark-all-read-btn').click();
+    await expect(page.getByTestId('batch-progress-banner')).toBeVisible();
+    await expect(page.getByTestId('batch-progress-banner')).toContainText('正在一键已读 (3 封)');
     await expect(page.locator('text=已一键已读 3 封邮件')).toBeVisible();
+    await expect(page.getByTestId('batch-progress-banner')).not.toBeVisible();
     await expect(page.getByTestId('mark-all-read-btn')).toBeDisabled();
 
     // 5. 测试「批量删除」选中的 1 封

@@ -167,3 +167,14 @@ export interface BatchEmailActionResponse {
   remote_sync?: RemoteSyncSummary;
   error?: string;
 }
+
+export interface BatchProgressStatus {
+  active: boolean;
+  action: 'read' | 'unread' | 'delete';
+  label: string;
+  stage: string;
+  processed: number;
+  total: number;
+  round: number;
+  elapsedSec: number;
+}

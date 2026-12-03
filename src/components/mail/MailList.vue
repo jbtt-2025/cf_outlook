@@ -74,21 +74,29 @@
           <button
             @click="triggerMarkAllRead"
             :disabled="filteredUnreadCount === 0 || isBatchBusy"
-            class="px-2 py-1 rounded-md border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition disabled:opacity-40 font-medium"
+            class="px-2 py-1 rounded-md border border-blue-200 dark:border-blue-900/70 bg-blue-50/70 dark:bg-blue-950/40 text-blue-700 dark:text-blue-300 hover:bg-blue-100 dark:hover:bg-blue-900/60 transition disabled:opacity-40 font-medium inline-flex items-center space-x-1"
             :title="`将当前筛选视图中全部 ${filteredUnreadCount} 封未读邮件标记为已读（同步远端）`"
             data-testid="mark-all-read-btn"
           >
-            ✓ 一键已读<span v-if="filteredUnreadCount > 0" class="ml-0.5 font-mono">({{ filteredUnreadCount }})</span>
+            <span
+              v-if="batchStatus?.active && (batchStatus.action === 'read' || batchStatus.action === 'unread')"
+              class="w-3 h-3 border-2 border-blue-400/40 border-t-blue-600 dark:border-t-blue-300 rounded-full animate-spin shrink-0"
+            ></span>
+            <span>{{ batchStatus?.active && (batchStatus.action === 'read' || batchStatus.action === 'unread') ? '同步中...' : '✓ 一键已读' }}<span v-if="!batchStatus?.active && filteredUnreadCount > 0" class="ml-0.5 font-mono">({{ filteredUnreadCount }})</span></span>
           </button>
 
           <button
             @click="triggerDeleteAll"
             :disabled="filteredMails.length === 0 || isBatchBusy"
-            class="px-2 py-1 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition disabled:opacity-40 font-medium"
+            class="px-2 py-1 rounded-md border border-rose-200 dark:border-rose-900/60 bg-rose-50/60 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/60 transition disabled:opacity-40 font-medium inline-flex items-center space-x-1"
             :title="`删除当前筛选视图中的全部 ${filteredMails.length} 封邮件（同步远端）`"
             data-testid="delete-all-btn"
           >
-            🗑 一键删除
+            <span
+              v-if="batchStatus?.active && batchStatus.action === 'delete'"
+              class="w-3 h-3 border-2 border-rose-400/40 border-t-rose-600 dark:border-t-rose-300 rounded-full animate-spin shrink-0"
+            ></span>
+            <span>{{ batchStatus?.active && batchStatus.action === 'delete' ? '删除中...' : '🗑 一键删除' }}</span>
           </button>
         </div>
       </div>
@@ -122,7 +130,8 @@
             </button>
             <button
               @click="exitSelectionMode"
-              class="text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+              :disabled="isBatchBusy"
+              class="text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 disabled:opacity-40"
               data-testid="exit-batch-mode"
             >
               取消
@@ -155,6 +164,56 @@
           >
             删除 ({{ selectedCount }})
           </button>
+        </div>
+      </div>
+
+      <!-- 批量 / 一键操作实时同步进度横幅（远端同步期间清晰可见，杜绝只灰按钮误以为卡死） -->
+      <div
+        v-if="batchStatus?.active"
+        class="p-2.5 rounded-lg border text-[11px] space-y-1.5 shadow-sm"
+        :class="batchStatus.action === 'delete'
+          ? 'bg-rose-50/90 dark:bg-rose-950/50 border-rose-200 dark:border-rose-900/70 text-rose-700 dark:text-rose-300'
+          : 'bg-blue-50/90 dark:bg-blue-950/50 border-blue-200 dark:border-blue-900/70 text-blue-700 dark:text-blue-300'"
+        data-testid="batch-progress-banner"
+      >
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center space-x-1.5 min-w-0">
+            <span
+              class="w-3.5 h-3.5 border-2 rounded-full animate-spin shrink-0"
+              :class="batchStatus.action === 'delete'
+                ? 'border-rose-300 dark:border-rose-700 border-t-rose-600 dark:border-t-rose-300'
+                : 'border-blue-300 dark:border-blue-700 border-t-blue-600 dark:border-t-blue-300'"
+            ></span>
+            <span class="font-semibold truncate">{{ batchStatus.label }}</span>
+          </div>
+          <span class="font-mono text-[10px] shrink-0 opacity-85">
+            <template v-if="batchStatus.processed > 0 && batchStatus.total > 0">
+              {{ batchStatus.processed }}/{{ batchStatus.total }} ·
+            </template>
+            {{ batchStatus.elapsedSec }}s
+          </span>
+        </div>
+
+        <div class="text-[10px] opacity-85 truncate">
+          {{ batchStatus.stage }}
+        </div>
+
+        <!-- 进度条：首批请求中脉冲动效，多批续传实时百分比推进 -->
+        <div
+          class="w-full h-1.5 rounded-full overflow-hidden"
+          :class="batchStatus.action === 'delete' ? 'bg-rose-200/70 dark:bg-rose-900/60' : 'bg-blue-200/70 dark:bg-blue-900/60'"
+        >
+          <div
+            v-if="batchStatus.processed > 0 && batchStatus.total > 0"
+            class="h-full rounded-full transition-all duration-300 ease-out"
+            :class="batchStatus.action === 'delete' ? 'bg-rose-600 dark:bg-rose-400' : 'bg-blue-600 dark:bg-blue-400'"
+            :style="{ width: `${Math.max(8, Math.min(100, Math.round((batchStatus.processed / batchStatus.total) * 100)))}%` }"
+          ></div>
+          <div
+            v-else
+            class="h-full w-2/3 rounded-full animate-pulse"
+            :class="batchStatus.action === 'delete' ? 'bg-rose-500/80 dark:bg-rose-400/80' : 'bg-blue-500/80 dark:bg-blue-400/80'"
+          ></div>
         </div>
       </div>
     </div>
@@ -264,12 +323,14 @@
 <script setup lang="ts">
 import { ref, computed, watch } from 'vue';
 import type { StoredEmail } from '../../db';
+import type { BatchProgressStatus } from '../../types/api';
 
 const props = defineProps<{
   emails: StoredEmail[];
   selectedEmail: StoredEmail | null;
   isRefreshing?: boolean;
   isBatchBusy?: boolean;
+  batchStatus?: BatchProgressStatus | null;
   scopeKey?: string;
 }>();
 
@@ -277,7 +338,7 @@ const emit = defineEmits<{
   (e: 'select', email: StoredEmail): void;
   (e: 'refresh-current'): void;
   (e: 'batch-read', payload: { ids: string[]; isRead: boolean }): void;
-  (e: 'batch-delete', payload: { ids: string[] }): void;
+  (e: 'batch-delete', payload: { ids: string[]; onConfirmed?: () => void }): void;
   (e: 'mark-all-read', payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }): void;
   (e: 'delete-all', payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }): void;
 }>();
@@ -440,8 +501,10 @@ function triggerBatchRead(isRead: boolean) {
 function triggerBatchDelete() {
   const ids = Array.from(selectedIds.value);
   if (ids.length === 0) return;
-  emit('batch-delete', { ids });
-  exitSelectionMode();
+  emit('batch-delete', {
+    ids,
+    onConfirmed: () => exitSelectionMode(),
+  });
 }
 
 function triggerMarkAllRead() {
