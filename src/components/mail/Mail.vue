@@ -140,6 +140,7 @@
             :selectedEmail="selectedEmail"
             :isRefreshing="isAccountRefreshing"
             :isBatchBusy="isBatchBusy"
+            :batchStatus="batchStatus"
             :scopeKey="mailScopeKey"
             @select="handleSelectEmail"
             @refresh-current="handleRefreshCurrent"
@@ -216,6 +217,7 @@ import { api, getStoredToken, setStoredToken } from '../../services/apiClient';
 import type {
   BootstrapResponse,
   BatchEmailActionResponse,
+  BatchProgressStatus,
   EmailFilterParams,
   RemoteSyncSummary
 } from '../../types/api';
@@ -245,6 +247,44 @@ const selectedEmail = ref<StoredEmail | null>(null);
 const activeFolder = ref<'inbox' | 'code_radar' | 'junk' | 'accounts'>('inbox');
 const loadingEmailBody = ref(false);
 const isBatchBusy = ref(false);
+const batchStatus = ref<BatchProgressStatus | null>(null);
+let batchElapsedTimer: ReturnType<typeof setInterval> | null = null;
+
+function startBatchProgress(action: 'read' | 'unread' | 'delete', label: string, total: number, stage: string) {
+  stopBatchProgress();
+  const startedAt = Date.now();
+  batchStatus.value = {
+    active: true,
+    action,
+    label,
+    stage,
+    processed: 0,
+    total,
+    round: 1,
+    elapsedSec: 0,
+  };
+  batchElapsedTimer = setInterval(() => {
+    if (batchStatus.value?.active) {
+      batchStatus.value = {
+        ...batchStatus.value,
+        elapsedSec: Math.max(1, Math.floor((Date.now() - startedAt) / 1000)),
+      };
+    }
+  }, 1000);
+}
+
+function updateBatchProgress(patch: Partial<BatchProgressStatus>) {
+  if (!batchStatus.value) return;
+  batchStatus.value = { ...batchStatus.value, ...patch };
+}
+
+function stopBatchProgress() {
+  if (batchElapsedTimer) {
+    clearInterval(batchElapsedTimer);
+    batchElapsedTimer = null;
+  }
+  batchStatus.value = null;
+}
 
 // 调度器状态
 const isPolling = ref(false);
@@ -562,6 +602,7 @@ async function handleDeleteEmail(id: string) {
   await loadData();
 
   if (getStoredToken()) {
+    showToast('本地已删除，正在同步删除远端 Outlook 邮件...', 15000);
     try {
       const res = await api.post<BatchEmailActionResponse>('/api/emails/batch-delete', {
         ids: [id],
@@ -687,6 +728,13 @@ async function executeBatchWithContinuation(
 
   const remote = firstRes.remote_sync;
   if (!remote || !Array.isArray(remote.pending_items) || remote.pending_items.length === 0) {
+    if (remote && remote.attempted > 0) {
+      updateBatchProgress({
+        processed: remote.attempted,
+        total: remote.attempted,
+        stage: `远端同步完成 (${remote.succeeded}/${remote.attempted} 封)`,
+      });
+    }
     return firstRes;
   }
 
@@ -705,6 +753,14 @@ async function executeBatchWithContinuation(
   let guardLoops = 0;
   while (pendingItems.length > 0 && guardLoops < 20) {
     guardLoops++;
+    const doneSoFar = Math.max(0, merged.attempted - pendingItems.length);
+    updateBatchProgress({
+      processed: doneSoFar,
+      total: merged.attempted,
+      round: guardLoops + 1,
+      stage: `正在分批同步远端 Outlook（第 ${guardLoops + 1} 批，剩余 ${pendingItems.length} 封）...`,
+    });
+
     const nextRes = await api.post<BatchEmailActionResponse>(endpoint, {
       ...payload,
       ids: undefined,
@@ -738,6 +794,12 @@ async function executeBatchWithContinuation(
     pendingItems = nextPending;
   }
 
+  updateBatchProgress({
+    processed: merged.attempted - pendingItems.length,
+    total: merged.attempted,
+    stage: `远端同步完成 (${merged.succeeded}/${merged.attempted} 封)`,
+  });
+
   return {
     ...firstRes,
     remote_sync: merged,
@@ -762,6 +824,12 @@ async function handleBatchRead(payload: { ids: string[]; isRead: boolean }) {
   if (payload.ids.length === 0 || isBatchBusy.value) return;
   isBatchBusy.value = true;
   const label = payload.isRead ? '标为已读' : '标为未读';
+  startBatchProgress(
+    payload.isRead ? 'read' : 'unread',
+    `正在批量${label} (${payload.ids.length} 封)`,
+    payload.ids.length,
+    '正在更新本地状态...'
+  );
 
   try {
     const affectedEmails: string[] = [];
@@ -781,6 +849,7 @@ async function handleBatchRead(payload: { ids: string[]; isRead: boolean }) {
     }
 
     if (getStoredToken()) {
+      updateBatchProgress({ stage: '本地已更新，正在同步云端与 Outlook 远端...' });
       const res = await executeBatchWithContinuation('/api/emails/batch-read', {
         ids: payload.ids,
         is_read: payload.isRead,
@@ -792,6 +861,7 @@ async function handleBatchRead(payload: { ids: string[]; isRead: boolean }) {
   } catch (err: any) {
     showToast(`批量${label}远端同步异常: ${err?.message || err}`, 4000);
   } finally {
+    stopBatchProgress();
     isBatchBusy.value = false;
   }
 }
@@ -799,6 +869,12 @@ async function handleBatchRead(payload: { ids: string[]; isRead: boolean }) {
 async function handleMarkAllRead(payload: { subFilter: 'all' | 'unread' | 'code'; search: string; targetIds: string[]; count: number }) {
   if (payload.count === 0 || isBatchBusy.value) return;
   isBatchBusy.value = true;
+  startBatchProgress(
+    'read',
+    `正在一键已读 (${payload.count} 封)`,
+    payload.count,
+    '正在更新本地未读状态...'
+  );
 
   try {
     const targets = await db.emails.bulkGet(payload.targetIds);
@@ -818,6 +894,7 @@ async function handleMarkAllRead(payload: { subFilter: 'all' | 'unread' | 'code'
     }
 
     if (getStoredToken()) {
+      updateBatchProgress({ stage: '本地已标为已读，正在批量同步远端 Outlook...' });
       const filter = buildCurrentFilter(payload.subFilter, payload.search);
       const res = await executeBatchWithContinuation('/api/emails/batch-read', {
         filter,
@@ -830,17 +907,25 @@ async function handleMarkAllRead(payload: { subFilter: 'all' | 'unread' | 'code'
   } catch (err: any) {
     showToast(`一键已读远端同步异常: ${err?.message || err}`, 4000);
   } finally {
+    stopBatchProgress();
     isBatchBusy.value = false;
   }
 }
 
-async function handleBatchDelete(payload: { ids: string[] }) {
+async function handleBatchDelete(payload: { ids: string[]; onConfirmed?: () => void }) {
   if (payload.ids.length === 0 || isBatchBusy.value) return;
   if (!confirm(`确定要删除选中的 ${payload.ids.length} 封邮件吗？\n将同时尝试从远端 Outlook 邮箱删除，操作不可撤销。`)) {
     return;
   }
+  payload.onConfirmed?.();
 
   isBatchBusy.value = true;
+  startBatchProgress(
+    'delete',
+    `正在批量删除 (${payload.ids.length} 封)`,
+    payload.ids.length,
+    '正在清理本地缓存...'
+  );
   try {
     const rows = (await db.emails.bulkGet(payload.ids)).filter(Boolean) as StoredEmail[];
     await db.emails.bulkDelete(payload.ids);
@@ -852,6 +937,7 @@ async function handleBatchDelete(payload: { ids: string[] }) {
     scheduler.broadcastDbChanged();
 
     if (getStoredToken()) {
+      updateBatchProgress({ stage: '本地已移除，正在同步删除云端与 Outlook 远端邮件...' });
       const res = await executeBatchWithContinuation('/api/emails/batch-delete', {
         ids: payload.ids,
       });
@@ -862,6 +948,7 @@ async function handleBatchDelete(payload: { ids: string[] }) {
   } catch (err: any) {
     showToast(`批量删除远端同步异常: ${err?.message || err}`, 4500);
   } finally {
+    stopBatchProgress();
     isBatchBusy.value = false;
   }
 }
@@ -874,6 +961,12 @@ async function handleDeleteAll(payload: { subFilter: 'all' | 'unread' | 'code'; 
   }
 
   isBatchBusy.value = true;
+  startBatchProgress(
+    'delete',
+    `正在一键删除 (${payload.count} 封)`,
+    payload.count,
+    '正在清理本地缓存...'
+  );
   try {
     const rows = (await db.emails.bulkGet(payload.targetIds)).filter(Boolean) as StoredEmail[];
     await db.emails.bulkDelete(payload.targetIds);
@@ -885,6 +978,7 @@ async function handleDeleteAll(payload: { subFilter: 'all' | 'unread' | 'code'; 
     scheduler.broadcastDbChanged();
 
     if (getStoredToken()) {
+      updateBatchProgress({ stage: '本地已清理，正在批量删除云端与 Outlook 远端邮件...' });
       const filter = buildCurrentFilter(payload.subFilter, payload.search);
       const res = await executeBatchWithContinuation('/api/emails/batch-delete', {
         filter,
@@ -896,6 +990,7 @@ async function handleDeleteAll(payload: { subFilter: 'all' | 'unread' | 'code'; 
   } catch (err: any) {
     showToast(`一键删除远端同步异常: ${err?.message || err}`, 4500);
   } finally {
+    stopBatchProgress();
     isBatchBusy.value = false;
   }
 }
@@ -1048,6 +1143,7 @@ onUnmounted(() => {
   if (unsubscribeScheduler) unsubscribeScheduler();
   window.removeEventListener('auth:unauthorized', onUnauthorized);
   window.removeEventListener('pagehide', onPageHide);
+  stopBatchProgress();
   flushAutoReadQueue(true);
 });
 </script>
