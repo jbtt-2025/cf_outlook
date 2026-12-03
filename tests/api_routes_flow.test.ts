@@ -257,6 +257,40 @@ async function runApiRoutesTest() {
     assert.strictEqual(graphBatchCalls, 1, 'Syncing inbox+junk with cached AT must use exactly 1 Graph $batch subrequest');
     console.log('✔ [PASS] POST /api/accounts/sync-stream streams account + done events using 1 Graph $batch call.');
 
+    // 3.1.1 空箱同步（0 封邮件且无报错）必须标记为 active（正常），而非 empty
+    const emptyAccId = `${userId}_empty@outlook.com`;
+    await saveAccount(d1, {
+      id: emptyAccId,
+      user_id: userId,
+      email: 'empty@outlook.com',
+      refresh_token: 'rt_empty_v1',
+      status: 'idle',
+      created_at: Date.now(),
+    });
+    const prevFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      if (String(input) === 'https://graph.microsoft.com/v1.0/$batch') {
+        const auth = new Headers(init?.headers).get('Authorization') || '';
+        if (auth.includes('MOCK_EMPTY_VALID_TOKEN')) {
+          const payload = JSON.parse(String(init?.body || '{}'));
+          return new Response(JSON.stringify({
+            responses: (payload.requests || []).map((r: any) => ({ id: r.id, status: 200, body: { value: [] } })),
+          }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+        }
+      }
+      return prevFetch(input, init);
+    }) as any;
+
+    const emptySseResp = await callRoute(d1, '/api/accounts/sync-stream', 'POST', token, {
+      account_ids: [emptyAccId],
+      access_tokens: { [emptyAccId]: 'MOCK_EMPTY_VALID_TOKEN_1234567890' },
+    });
+    assert.strictEqual(emptySseResp.status, 200);
+    const emptySseText = await emptySseResp.text();
+    assert(emptySseText.includes('"status":"active"'), 'Empty mailbox without error must be marked status=active');
+    console.log('✔ [PASS] Empty healthy mailbox is marked status=active (normal).');
+    globalThis.fetch = prevFetch;
+
     // 3.2 一键已读（跨 alpha 成功 + beta 403 权限不足优雅降级）
     const batchReadResp = await callRoute(d1, '/api/emails/batch-read', 'POST', token, {
       filter: { folder: 'inbox' },

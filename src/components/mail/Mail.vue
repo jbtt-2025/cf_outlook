@@ -116,6 +116,7 @@
           @open-import="showImportModal = true"
           @open-export="showExportModal = true"
           @check-all="handleCheckAll"
+          @retry-pending="handleRetryPending"
           @purge-dead="handlePurgeDead"
         />
       </aside>
@@ -125,7 +126,9 @@
         <div class="flex-1 h-full overflow-hidden">
           <AccountManager
             :accounts="accounts"
+            :runningJobs="runningJobs"
             @check-one="handleCheckOne"
+            @retry-pending="handleRetryPending"
             @delete="handleDeleteAccount"
             @tags-updated="handleTagsUpdated"
           />
@@ -1026,6 +1029,15 @@ function handleTogglePolling() {
 async function handleCheckAll() {
   showToast('开始 SSE 流式分批体检与增量拉取...');
   await scheduler.checkAll();
+}
+
+async function handleRetryPending() {
+  const count = await scheduler.retryPendingAndFailed();
+  if (count === 0) {
+    showToast('当前没有待定或限流账号需要补刷');
+  } else {
+    showToast(`正在小批补刷 ${count} 个待定/失败账号...`);
+  }
 }
 
 async function handleCheckOne(id: string) {

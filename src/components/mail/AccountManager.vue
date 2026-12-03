@@ -12,6 +12,18 @@
       </div>
 
       <div class="flex flex-wrap items-center gap-2">
+        <!-- 一键补刷待定 / 失败 / 限流账号 -->
+        <button
+          @click="$emit('retry-pending')"
+          :disabled="retryableCount === 0 || (runningJobs || 0) > 0"
+          class="px-2.5 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg transition disabled:opacity-40 flex items-center gap-1.5 shrink-0 font-medium"
+          title="仅补刷待定、临时报错和限流的账号（跳过已正常与已失效账号）"
+          data-testid="retry-pending-manager-btn"
+        >
+          <span>🔄</span>
+          <span>{{ (runningJobs || 0) > 0 ? `同步中 (${runningJobs})...` : `补刷待定/失败 (${retryableCount})` }}</span>
+        </button>
+
         <!-- 批量复制当前筛选出的邮箱 -->
         <button
           @click="copyAllFilteredEmails"
@@ -48,11 +60,10 @@
           class="px-2.5 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none"
         >
           <option value="all">全部状态</option>
-          <option value="active">正常活跃</option>
-          <option value="empty">空箱</option>
-          <option value="dead">已失效</option>
+          <option value="active">正常</option>
+          <option value="idle">待定 / 失败</option>
           <option value="rate_limited">限流 (429)</option>
-          <option value="idle">待命</option>
+          <option value="dead">已失效</option>
         </select>
       </div>
     </div>
@@ -400,13 +411,19 @@ import { api, getStoredToken } from '../../services/apiClient';
 
 const props = defineProps<{
   accounts: OutlookAccount[];
+  runningJobs?: number;
 }>();
 
 const emit = defineEmits<{
   (e: 'check-one', id: string): void;
+  (e: 'retry-pending'): void;
   (e: 'delete', id: string): void;
   (e: 'tags-updated', data: { accountId: string; tags: string[] }): void;
 }>();
+
+const retryableCount = computed(() =>
+  props.accounts.filter(a => a.status === 'idle' || a.status === 'rate_limited').length
+);
 
 const search = ref('');
 const statusFilter = ref<string>('all');
@@ -489,7 +506,11 @@ const filteredList = computed(() => {
   let list = [...props.accounts];
 
   if (statusFilter.value !== 'all') {
-    list = list.filter(a => a.status === statusFilter.value);
+    if (statusFilter.value === 'active') {
+      list = list.filter(a => a.status === 'active' || a.status === 'empty');
+    } else {
+      list = list.filter(a => a.status === statusFilter.value);
+    }
   }
 
   if (search.value.trim()) {
@@ -568,9 +589,8 @@ function formatDateTime(ts?: number) {
 function getStatusBadgeClass(status: AccountStatus) {
   switch (status) {
     case 'active':
-      return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60';
     case 'empty':
-      return 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300 border border-amber-200 dark:border-amber-900/60';
+      return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-900/60';
     case 'fetching':
     case 'refreshing':
       return 'bg-purple-50 text-purple-700 dark:bg-purple-950/50 dark:text-purple-300 border border-purple-200 dark:border-purple-900/60';
@@ -585,8 +605,8 @@ function getStatusBadgeClass(status: AccountStatus) {
 
 function getStatusDotColor(status: AccountStatus) {
   switch (status) {
-    case 'active': return 'bg-emerald-500';
-    case 'empty': return 'bg-amber-500';
+    case 'active':
+    case 'empty': return 'bg-emerald-500';
     case 'fetching':
     case 'refreshing': return 'bg-purple-500 animate-pulse';
     case 'dead': return 'bg-rose-500';
@@ -597,13 +617,13 @@ function getStatusDotColor(status: AccountStatus) {
 
 function getStatusText(status: AccountStatus) {
   switch (status) {
-    case 'active': return '正常活跃';
-    case 'empty': return '空箱';
+    case 'active':
+    case 'empty': return '正常';
     case 'fetching': return '拉取中...';
     case 'refreshing': return '刷新中...';
     case 'dead': return '已失效';
     case 'rate_limited': return '限流 (429)';
-    default: return '待命';
+    default: return '待定';
   }
 }
 

@@ -144,8 +144,8 @@ function select(account: OutlookAccount | null) {
 
 function getStatusDotClass(status: AccountStatus) {
   switch (status) {
-    case 'active': return 'bg-emerald-500';
-    case 'empty': return 'bg-amber-400';
+    case 'active':
+    case 'empty': return 'bg-emerald-500';
     case 'fetching':
     case 'refreshing': return 'bg-purple-500 animate-pulse';
     case 'dead': return 'bg-rose-500';
@@ -156,13 +156,13 @@ function getStatusDotClass(status: AccountStatus) {
 
 function getStatusLabel(status: AccountStatus) {
   switch (status) {
-    case 'active': return '正常活跃';
-    case 'empty': return '邮箱为空';
+    case 'active':
+    case 'empty': return '正常';
     case 'fetching': return '正在拉取...';
     case 'refreshing': return '刷新凭证中...';
     case 'dead': return '凭据已失效';
     case 'rate_limited': return '请求受限 (429)';
-    default: return '就绪';
+    default: return '待定';
   }
 }
 </script>
