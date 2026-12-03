@@ -4,62 +4,62 @@
     <div class="p-3 space-y-1">
       <button
         @click="$emit('update:activeFolder', 'inbox')"
-        class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition"
+        class="w-full h-9 flex items-center justify-between px-3 rounded-lg text-xs font-medium transition"
         :class="activeFolder === 'inbox' ? 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'"
       >
         <div class="flex items-center space-x-2.5">
-          <svg class="w-4 h-4 text-zinc-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 text-zinc-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"></path>
           </svg>
           <span>收件箱</span>
         </div>
-        <span v-if="unreadCount > 0" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-600 text-white">
+        <span v-if="unreadCount > 0" class="px-2 py-1 leading-none rounded-full text-[10px] font-bold bg-blue-600 text-white font-mono tabular-nums">
           {{ unreadCount }}
         </span>
       </button>
 
       <button
         @click="$emit('update:activeFolder', 'code_radar')"
-        class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition"
-        :class="activeFolder === 'code_radar' ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-900/50 shadow-sm' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'"
+        class="w-full h-9 flex items-center justify-between px-3 rounded-lg text-xs font-medium transition border"
+        :class="activeFolder === 'code_radar' ? 'bg-blue-50 dark:bg-blue-950/60 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-900/50 shadow-sm' : 'border-transparent text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'"
       >
         <div class="flex items-center space-x-2.5">
-          <span class="text-sm">⚡</span>
+          <span class="text-sm leading-none">⚡</span>
           <span class="font-semibold">验证码雷达</span>
         </div>
-        <span v-if="codeCount > 0" class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/80 dark:text-blue-300">
+        <span v-if="codeCount > 0" class="px-2 py-1 leading-none rounded-full text-[10px] font-bold bg-blue-100 text-blue-700 dark:bg-blue-900/80 dark:text-blue-300 font-mono tabular-nums">
           {{ codeCount }} 条
         </span>
       </button>
 
       <button
         @click="$emit('update:activeFolder', 'junk')"
-        class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition"
+        class="w-full h-9 flex items-center justify-between px-3 rounded-lg text-xs font-medium transition"
         :class="activeFolder === 'junk' ? 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'"
       >
         <div class="flex items-center space-x-2.5">
-          <svg class="w-4 h-4 text-zinc-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 text-zinc-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path>
           </svg>
           <span>垃圾邮件 (Junk)</span>
         </div>
-        <span v-if="junkCount > 0" class="text-[11px] text-zinc-400 font-mono">
+        <span v-if="junkCount > 0" class="text-[11px] text-zinc-400 font-mono tabular-nums">
           {{ junkCount }}
         </span>
       </button>
 
       <button
         @click="$emit('update:activeFolder', 'accounts')"
-        class="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium transition"
+        class="w-full h-9 flex items-center justify-between px-3 rounded-lg text-xs font-medium transition"
         :class="activeFolder === 'accounts' ? 'bg-zinc-200/80 dark:bg-zinc-800 text-zinc-900 dark:text-zinc-100 shadow-sm' : 'text-zinc-600 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-800/60'"
       >
         <div class="flex items-center space-x-2.5">
-          <svg class="w-4 h-4 text-zinc-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-4 h-4 text-zinc-500 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z"></path>
           </svg>
           <span>账号管理</span>
         </div>
-        <span class="text-[11px] text-zinc-400 font-mono">
+        <span class="text-[11px] text-zinc-400 font-mono tabular-nums">
           {{ accounts.length }}
         </span>
       </button>
@@ -67,31 +67,31 @@
 
     <!-- 账号状态统计 -->
     <div class="mx-3 my-2 p-3 bg-white dark:bg-zinc-950/70 border border-zinc-200/80 dark:border-zinc-800 rounded-lg space-y-2">
-      <div class="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
+      <div class="h-4 text-[11px] font-semibold text-zinc-400 uppercase tracking-wider flex items-center justify-between">
         <span>账号状态</span>
-        <span v-if="syncProgress?.active && syncProgress.total > 0" class="text-blue-500 text-[10px] animate-pulse font-mono">
+        <span v-if="syncProgress?.active && syncProgress.total > 0" class="text-blue-500 text-[10px] leading-none animate-pulse font-mono tabular-nums">
           SSE {{ Math.min(syncProgress.completed, syncProgress.total) }}/{{ syncProgress.total }}
         </span>
-        <span v-else-if="runningJobs > 0" class="text-blue-500 text-[10px] animate-pulse">
+        <span v-else-if="runningJobs > 0" class="text-blue-500 text-[10px] leading-none animate-pulse tabular-nums">
           {{ runningJobs }} 个任务运行中
         </span>
-        <span v-else-if="syncProgress?.pausedByVisibility" class="text-amber-500 text-[10px]" title="标签页位于后台，已暂停轮询以节省配额">
+        <span v-else-if="syncProgress?.pausedByVisibility" class="text-amber-500 text-[10px] leading-none" title="标签页位于后台，已暂停轮询以节省配额">
           省流待机
         </span>
       </div>
       <div class="grid grid-cols-2 gap-2 text-xs">
         <div class="p-2 bg-emerald-50/60 dark:bg-emerald-950/30 rounded border border-emerald-100 dark:border-emerald-900/40">
           <div class="text-emerald-700 dark:text-emerald-400 text-xs font-medium">正常</div>
-          <div class="text-base font-bold text-emerald-800 dark:text-emerald-300 font-mono">{{ activeCount }}</div>
+          <div class="text-base font-bold text-emerald-800 dark:text-emerald-300 font-mono tabular-nums">{{ activeCount }}</div>
         </div>
         <div class="p-2 bg-rose-50/60 dark:bg-rose-950/30 rounded border border-rose-100 dark:border-rose-900/40">
           <div class="text-rose-700 dark:text-rose-400 text-xs font-medium">已失效</div>
-          <div class="text-base font-bold text-rose-800 dark:text-rose-300 font-mono">{{ deadCount }}</div>
+          <div class="text-base font-bold text-rose-800 dark:text-rose-300 font-mono tabular-nums">{{ deadCount }}</div>
         </div>
       </div>
       <div class="flex items-center justify-between text-[11px] text-zinc-500 pt-1">
-        <span>待定/失败: <b class="text-amber-600 dark:text-amber-400 font-mono">{{ pendingCount }}</b></span>
-        <span>限流: <b class="text-orange-500 font-mono">{{ rateLimitedCount }}</b></span>
+        <span>待定/失败: <b class="text-amber-600 dark:text-amber-400 font-mono tabular-nums">{{ pendingCount }}</b></span>
+        <span>限流: <b class="text-orange-500 font-mono tabular-nums">{{ rateLimitedCount }}</b></span>
       </div>
     </div>
 
@@ -173,17 +173,16 @@
       <button
         @click="$emit('check-all')"
         :disabled="runningJobs > 0"
-        class="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg text-xs font-medium transition disabled:opacity-50"
+        class="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 bg-white dark:bg-zinc-800 hover:bg-zinc-50 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg text-xs font-medium transition disabled:opacity-50 tabular-nums"
       >
         <span>⚡</span>
         <span>{{ runningJobs > 0 ? `正在同步中 (${runningJobs})...` : '一键同步所有' }}</span>
       </button>
 
       <button
-        v-if="retryableCount > 0"
         @click="$emit('retry-pending')"
-        :disabled="runningJobs > 0"
-        class="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg text-xs font-medium transition disabled:opacity-50"
+        :disabled="retryableCount === 0 || runningJobs > 0"
+        class="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg text-xs font-medium transition disabled:opacity-40 tabular-nums"
         title="仅补刷待定、临时失败和限流账号，不重复刷新正常账号"
         data-testid="retry-pending-nav-btn"
       >
