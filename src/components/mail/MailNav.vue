@@ -90,8 +90,8 @@
         </div>
       </div>
       <div class="flex items-center justify-between text-[11px] text-zinc-500 pt-1">
-        <span>限流: <b class="text-orange-500">{{ rateLimitedCount }}</b></span>
-        <span>空箱: <b class="text-zinc-600 dark:text-zinc-400">{{ emptyCount }}</b></span>
+        <span>待定/失败: <b class="text-amber-600 dark:text-amber-400 font-mono">{{ pendingCount }}</b></span>
+        <span>限流: <b class="text-orange-500 font-mono">{{ rateLimitedCount }}</b></span>
       </div>
     </div>
 
@@ -179,6 +179,18 @@
         <span>{{ runningJobs > 0 ? `正在同步中 (${runningJobs})...` : '一键同步所有' }}</span>
       </button>
 
+      <button
+        v-if="retryableCount > 0"
+        @click="$emit('retry-pending')"
+        :disabled="runningJobs > 0"
+        class="w-full flex items-center justify-center space-x-1.5 py-1.5 px-3 bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg text-xs font-medium transition disabled:opacity-50"
+        title="仅补刷待定、临时失败和限流账号，不重复刷新正常账号"
+        data-testid="retry-pending-nav-btn"
+      >
+        <span>🔄</span>
+        <span>补刷待定/失败 ({{ retryableCount }})</span>
+      </button>
+
       <div class="grid grid-cols-2 gap-1.5">
         <button
           @click="$emit('purge-dead')"
@@ -226,11 +238,14 @@ defineEmits<{
   (e: 'open-import'): void;
   (e: 'open-export'): void;
   (e: 'check-all'): void;
+  (e: 'retry-pending'): void;
   (e: 'purge-dead'): void;
 }>();
 
-const activeCount = computed(() => props.accounts.filter(a => a.status === 'active').length);
+// 空箱无报错统一计入正常账号
+const activeCount = computed(() => props.accounts.filter(a => a.status === 'active' || a.status === 'empty').length);
 const deadCount = computed(() => props.accounts.filter(a => a.status === 'dead').length);
-const emptyCount = computed(() => props.accounts.filter(a => a.status === 'empty').length);
+const pendingCount = computed(() => props.accounts.filter(a => a.status === 'idle').length);
 const rateLimitedCount = computed(() => props.accounts.filter(a => a.status === 'rate_limited').length);
+const retryableCount = computed(() => pendingCount.value + rateLimitedCount.value);
 </script>

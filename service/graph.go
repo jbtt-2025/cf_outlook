@@ -114,7 +114,7 @@ func clearCachedToken(accountID string) {
 	tokenCacheMu.Unlock()
 }
 
-// DoRefreshToken 使用微软 OAuth2 刷新 Access Token (多 Client ID 回退与死号识别)
+// DoRefreshToken 使用微软 OAuth2 刷新 Access Token (两阶段 Client ID 优先轮换与死号快速识别)
 func DoRefreshToken(refreshToken, preferredClientID string) (*RefreshTokenResponse, error) {
 	clientIDs := make([]string, 0, len(common.FallbackClientIDs)+1)
 	if preferredClientID != "" {
@@ -126,74 +126,97 @@ func DoRefreshToken(refreshToken, preferredClientID string) (*RefreshTokenRespon
 		}
 	}
 
+	type attemptPair struct {
+		clientID string
+		ep       common.TokenEndpoint
+	}
+	var plan []attemptPair
+	if len(common.TokenEndpoints) > 0 {
+		primaryEp := common.TokenEndpoints[0]
+		fallbackEps := common.TokenEndpoints[1:]
+		for _, cid := range clientIDs {
+			plan = append(plan, attemptPair{clientID: cid, ep: primaryEp})
+		}
+		if len(clientIDs) > 0 {
+			for _, ep := range fallbackEps {
+				plan = append(plan, attemptPair{clientID: clientIDs[0], ep: ep})
+			}
+		}
+		for _, cid := range clientIDs[1:] {
+			for _, ep := range fallbackEps {
+				plan = append(plan, attemptPair{clientID: cid, ep: ep})
+			}
+		}
+	}
+
 	var lastError string
 
-	for _, clientID := range clientIDs {
-		for _, ep := range common.TokenEndpoints {
-			form := url.Values{}
-			form.Set("client_id", clientID)
-			form.Set("refresh_token", refreshToken)
-			form.Set("grant_type", "refresh_token")
-			if ep.Scope != "" {
-				form.Set("scope", ep.Scope)
+	for _, item := range plan {
+		clientID := item.clientID
+		ep := item.ep
+		form := url.Values{}
+		form.Set("client_id", clientID)
+		form.Set("refresh_token", refreshToken)
+		form.Set("grant_type", "refresh_token")
+		if ep.Scope != "" {
+			form.Set("scope", ep.Scope)
+		}
+
+		req, err := http.NewRequest("POST", ep.URL, strings.NewReader(form.Encode()))
+		if err != nil {
+			continue
+		}
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Accept", "application/json")
+
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			lastError = err.Error()
+			continue
+		}
+
+		bodyBytes, _ := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+
+		var data map[string]interface{}
+		_ = json.Unmarshal(bodyBytes, &data)
+
+		if resp.StatusCode == http.StatusOK {
+			tokenStr, _ := data["access_token"].(string)
+			newRT, _ := data["refresh_token"].(string)
+			if newRT == "" {
+				newRT = refreshToken
+			}
+			expiresIn := 3600
+			if exp, ok := data["expires_in"].(float64); ok && exp > 0 {
+				expiresIn = int(exp)
 			}
 
-			req, err := http.NewRequest("POST", ep.URL, strings.NewReader(form.Encode()))
-			if err != nil {
-				continue
-			}
-			req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-			req.Header.Set("Accept", "application/json")
+			return &RefreshTokenResponse{
+				Success:         true,
+				AccessToken:     tokenStr,
+				ExpiresIn:       expiresIn,
+				NewRefreshToken: newRT,
+				ClientID:        clientID,
+			}, nil
+		}
 
-			resp, err := httpClient.Do(req)
-			if err != nil {
-				lastError = err.Error()
-				continue
-			}
+		errDesc := ""
+		if ed, ok := data["error_description"].(string); ok && ed != "" {
+			errDesc = ed
+		} else if e, ok := data["error"].(string); ok && e != "" {
+			errDesc = e
+		} else {
+			errDesc = fmt.Sprintf("HTTP %d", resp.StatusCode)
+		}
+		lastError = errDesc
 
-			bodyBytes, _ := io.ReadAll(resp.Body)
-			_ = resp.Body.Close()
-
-			var data map[string]interface{}
-			_ = json.Unmarshal(bodyBytes, &data)
-
-			if resp.StatusCode == http.StatusOK {
-				tokenStr, _ := data["access_token"].(string)
-				newRT, _ := data["refresh_token"].(string)
-				if newRT == "" {
-					newRT = refreshToken
-				}
-				expiresIn := 3600
-				if exp, ok := data["expires_in"].(float64); ok && exp > 0 {
-					expiresIn = int(exp)
-				}
-
-				return &RefreshTokenResponse{
-					Success:         true,
-					AccessToken:     tokenStr,
-					ExpiresIn:       expiresIn,
-					NewRefreshToken: newRT,
-					ClientID:        clientID,
-				}, nil
-			}
-
-			errDesc := ""
-			if ed, ok := data["error_description"].(string); ok && ed != "" {
-				errDesc = ed
-			} else if e, ok := data["error"].(string); ok && e != "" {
-				errDesc = e
-			} else {
-				errDesc = fmt.Sprintf("HTTP %d", resp.StatusCode)
-			}
-			lastError = errDesc
-
-			if deadPattern.MatchString(errDesc) {
-				return &RefreshTokenResponse{
-					Success: false,
-					Error:   errDesc,
-					IsDead:  true,
-				}, nil
-			}
+		if deadPattern.MatchString(errDesc) {
+			return &RefreshTokenResponse{
+				Success: false,
+				Error:   errDesc,
+				IsDead:  true,
+			}, nil
 		}
 	}
 
@@ -670,14 +693,8 @@ func DoSyncAccountMailWithOptions(account *model.Account, opts SyncOptions) (*Sy
 		_ = model.SaveEmailsBatch(emailsToSave)
 	}
 
+	// 只要同步无报错（包含空箱 0 封邮件）统一视为正常 active
 	status := "active"
-	if len(messages) == 0 {
-		if sinceISO != "" && (account.Status == "active" || account.Status == "empty") {
-			status = account.Status
-		} else if sinceISO == "" {
-			status = "empty"
-		}
-	}
 
 	unreadCount := account.UnreadCount
 	if len(emailsToSave) > 0 {

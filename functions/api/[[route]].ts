@@ -485,7 +485,7 @@ export const onRequest: PagesFunction = async (context) => {
                   const res = await syncSingleAccount(acc, {
                     cachedAccessToken: accessTokensMap[acc.id] || accessTokensMap[acc.email],
                     forceFull,
-                    maxRefreshAttempts: 3,
+                    maxRefreshAttempts: 5,
                   });
 
                   subrequestsUsed += res.subrequestsUsed;

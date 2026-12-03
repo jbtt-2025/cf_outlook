@@ -95,7 +95,9 @@ export function clearCachedToken(accountId: string) {
   isolateTokenCache.delete(accountId);
 }
 
-// 刷新 Token：支持最大尝试次数上限（防止单个故障号吃光整批 50 subrequest）
+// 刷新 Token：两阶段智能轮换 + 最大尝试上限
+// 阶段 1：先用主端点 (consumers/.default) 快速扫一遍全部候选 Client ID，避免非默认 Client ID 在预算内根本轮不到
+// 阶段 2：若主端点均未命中，再对首选 Client ID 回退其余端点 (Mail.ReadWrite / Mail.Read / common / live)
 export async function doRefreshToken(
   refreshToken: string,
   preferredClientId?: string,
@@ -106,60 +108,79 @@ export async function doRefreshToken(
     ...FALLBACK_CLIENT_IDS.filter(id => id !== preferredClientId)
   ].filter(Boolean) as string[];
 
+  const attemptPlan: Array<{ clientId: string; ep: (typeof TOKEN_ENDPOINTS)[number] }> = [];
+  const primaryEp = TOKEN_ENDPOINTS[0];
+  const fallbackEps = TOKEN_ENDPOINTS.slice(1);
+
+  // 阶段 1：主端点优先遍历所有 Client ID
+  for (const clientId of clientIds) {
+    attemptPlan.push({ clientId, ep: primaryEp });
+  }
+  // 阶段 2：首选 Client ID 回退其余端点
+  if (clientIds.length > 0) {
+    for (const ep of fallbackEps) {
+      attemptPlan.push({ clientId: clientIds[0], ep });
+    }
+  }
+  // 阶段 3：其余 Client ID 回退其余端点
+  for (const clientId of clientIds.slice(1)) {
+    for (const ep of fallbackEps) {
+      attemptPlan.push({ clientId, ep });
+    }
+  }
+
   let lastError: string | null = null;
   let attemptsUsed = 0;
 
-  for (const clientId of clientIds) {
-    for (const ep of TOKEN_ENDPOINTS) {
-      if (attemptsUsed >= maxAttempts) {
-        return { success: false, error: lastError || "Refresh token attempt budget exceeded", is_dead: false, attemptsUsed };
+  for (const { clientId, ep } of attemptPlan) {
+    if (attemptsUsed >= maxAttempts) {
+      return { success: false, error: lastError || "Refresh token attempt budget exceeded", is_dead: false, attemptsUsed };
+    }
+    attemptsUsed++;
+
+    const form = new URLSearchParams();
+    form.set("client_id", clientId);
+    form.set("refresh_token", refreshToken);
+    form.set("grant_type", "refresh_token");
+    if (ep.scope) form.set("scope", ep.scope);
+
+    try {
+      const resp = await fetch(ep.url, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Accept": "application/json",
+        },
+        body: form.toString(),
+      });
+
+      const data: any = await resp.json().catch(() => ({}));
+
+      if (resp.ok && data.access_token) {
+        return {
+          success: true,
+          access_token: data.access_token,
+          expires_in: Number(data.expires_in) || 3600,
+          new_refresh_token: data.refresh_token || refreshToken,
+          client_id: clientId,
+          attemptsUsed,
+        };
       }
-      attemptsUsed++;
 
-      const form = new URLSearchParams();
-      form.set("client_id", clientId);
-      form.set("refresh_token", refreshToken);
-      form.set("grant_type", "refresh_token");
-      if (ep.scope) form.set("scope", ep.scope);
+      const errDesc = String(data.error_description || data.error || `HTTP ${resp.status}`);
+      lastError = errDesc;
 
-      try {
-        const resp = await fetch(ep.url, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/x-www-form-urlencoded",
-            "Accept": "application/json",
-          },
-          body: form.toString(),
-        });
-
-        const data: any = await resp.json().catch(() => ({}));
-
-        if (resp.ok && data.access_token) {
-          return {
-            success: true,
-            access_token: data.access_token,
-            expires_in: Number(data.expires_in) || 3600,
-            new_refresh_token: data.refresh_token || refreshToken,
-            client_id: clientId,
-            attemptsUsed,
-          };
-        }
-
-        const errDesc = String(data.error_description || data.error || `HTTP ${resp.status}`);
-        lastError = errDesc;
-
-        // 死号快速判定：立即熔断不浪费后续 subrequest
-        if (DEAD_REGEX.test(errDesc)) {
-          return {
-            success: false,
-            error: errDesc,
-            is_dead: true,
-            attemptsUsed,
-          };
-        }
-      } catch (e: any) {
-        lastError = e?.message || String(e);
+      // 死号快速判定：立即熔断不浪费后续 subrequest
+      if (DEAD_REGEX.test(errDesc)) {
+        return {
+          success: false,
+          error: errDesc,
+          is_dead: true,
+          attemptsUsed,
+        };
       }
+    } catch (e: any) {
+      lastError = e?.message || String(e);
     }
   }
 
@@ -639,10 +660,8 @@ export async function syncSingleAccount(
     });
   }
 
-  // 增量同步时，无新邮件但历史已有水位线说明账号仍活跃，不应误标为 empty
-  const newStatus = messages.length > 0
-    ? 'active'
-    : (sinceIso ? (account.status === 'active' || account.status === 'empty' ? account.status : 'active') : 'empty');
+  // 只要同步无报错（即使空箱 0 封邮件）统一视为正常 active
+  const newStatus = 'active';
 
   const statusChanged = newStatus !== account.status || Boolean(account.dead_reason) || Boolean(account.rate_limit_until);
   const watermarkChanged = Boolean(maxReceivedAt && maxReceivedAt !== account.last_email_received_at);

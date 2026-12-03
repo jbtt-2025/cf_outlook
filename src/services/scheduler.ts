@@ -28,8 +28,11 @@ interface CachedAccessToken {
 const LEADER_KEY = 'cf_outlook_poll_leader_v1';
 const LEADER_TTL_MS = 15000;
 const TOKEN_BUFFER_MS = 5 * 60 * 1000;
-const WARM_BATCH_SIZE = 15; // 增量热账号每批 15 个（1 次 Worker SSE 请求）
-const COLD_BATCH_SIZE = 6;  // 首次冷同步每批 6 个（保护 10ms CPU 与载荷预算）
+const WARM_BATCH_SIZE = 15;   // 增量热账号每批 15 个（1 次 Worker SSE 请求）
+const COLD_BATCH_SIZE = 6;    // 首次冷同步每批 6 个（保护 10ms CPU 与载荷预算）
+const RETRY_BATCH_SIZE = 3;   // 自动补刷/失败重试使用更小批次，提高成功率防超时
+const MAX_STREAM_DROP_RETRIES = 2;
+const MAX_TRANSIENT_ERR_RETRIES = 1;
 
 class Scheduler {
   private concurrency: number = 5;
@@ -40,6 +43,9 @@ class Scheduler {
   private queue: string[] = []; // 待拉取账号 ID 队列
   private queuedSet: Set<string> = new Set(); // O(1) 队列去重哈希集
   private inFlightSet: Set<string> = new Set(); // 正在拉取的账号集合
+  private autoRetryCounts: Map<string, number> = new Map(); // 自动补刷计数（防死循环）
+  private smallBatchRetrySet: Set<string> = new Set(); // 需小批安全补刷的账号集合
+  private pendingRetryTimers: Set<ReturnType<typeof setTimeout>> = new Set();
   private timer: any = null;
   private listeners: Set<() => void> = new Set();
   private notifyTimer: any = null;
@@ -238,16 +244,41 @@ class Scheduler {
 
   public getProgress(): SyncProgress {
     return {
-      active: this.activeJobs > 0 || this.queue.length > 0,
+      active: this.activeJobs > 0 || this.queue.length > 0 || this.pendingRetryTimers.size > 0,
       completed: this.progressCompleted,
       total: this.progressTotal,
       pausedByVisibility: this.isRunning && this.isPageHidden,
     };
   }
 
-  // 手动触发全部体检（自动走 SSE 分批流式同步）
+  private scheduleAutoRetry(accountIds: string[], delayMs: number) {
+    if (accountIds.length === 0) return;
+    const t = setTimeout(() => {
+      this.pendingRetryTimers.delete(t);
+      let added = 0;
+      for (const id of accountIds) {
+        if (this.enqueue(id, true)) {
+          added++;
+        }
+      }
+      if (added > 0) {
+        this.progressTotal += added;
+        this.notifyImmediate();
+        this.processQueue();
+      } else if (this.activeJobs === 0 && this.queue.length === 0 && this.pendingRetryTimers.size === 0) {
+        this.progressCompleted = 0;
+        this.progressTotal = 0;
+        this.notifyImmediate();
+      }
+    }, delayMs);
+    this.pendingRetryTimers.add(t);
+    this.notifyImmediate();
+  }
+
+  // 手动触发全部体检（自动走 SSE 分批流式同步，并在断流/临时失败时自动补刷）
   public async checkAll() {
     const allAccounts = await db.accounts.toArray();
+    this.autoRetryCounts.clear();
     let enqueued = 0;
     for (const acc of allAccounts) {
       if (acc.status !== 'dead') {
@@ -263,10 +294,38 @@ class Scheduler {
     this.processQueue();
   }
 
+  // 一键补刷所有待定 / 失败 / 限流账号（不重刷已正常或已确认失效账号，节省配额）
+  public async retryPendingAndFailed(): Promise<number> {
+    const allAccounts = await db.accounts.toArray();
+    let enqueued = 0;
+    for (const acc of allAccounts) {
+      if (acc.status === 'idle' || acc.status === 'rate_limited') {
+        this.autoRetryCounts.delete(acc.id);
+        this.smallBatchRetrySet.add(acc.id);
+        if (acc.status === 'rate_limited') {
+          await db.accounts.update(acc.id, { status: 'idle', rate_limit_until: undefined });
+        }
+        if (this.enqueue(acc.id, true)) enqueued++;
+      }
+    }
+    if (enqueued > 0 && this.activeJobs === 0) {
+      this.progressCompleted = 0;
+      this.progressTotal = this.queue.length;
+    } else if (enqueued > 0) {
+      this.progressTotal += enqueued;
+    }
+    if (enqueued > 0) {
+      this.processQueue();
+    }
+    return enqueued;
+  }
+
   // 手动检测单账号
   public async checkAccount(id: string) {
     const acc = await db.accounts.get(id);
     if (!acc) return;
+    this.autoRetryCounts.delete(id);
+    this.smallBatchRetrySet.add(id);
     if (this.enqueue(id, true)) {
       if (this.activeJobs === 0) {
         this.progressCompleted = 0;
@@ -314,9 +373,7 @@ class Scheduler {
       const baseInterval = this.pollIntervalSec * 1000;
       let interval = baseInterval;
 
-      if (acc.status === 'empty') {
-        interval = Math.max(baseInterval, 300000); // 空箱降频至至少 300 秒
-      } else if (acc.latest_code_time) {
+      if (acc.latest_code_time) {
         const codeAge = now - new Date(acc.latest_code_time).getTime();
         if (codeAge < 180000) {
           // 最近 3 分钟有验证码的账号提速至 30 秒（合并到 SSE 批内，不再高频单号轰炸）
@@ -361,8 +418,10 @@ class Scheduler {
           const acc = await db.accounts.get(nextId);
           if (!acc || acc.status === 'dead') continue;
 
-          // 若包含尚未建立水位线的冷同步账号，自动收紧批大小到 6，防 10ms CPU 压力
-          if (!acc.last_email_received_at && targetBatchSize > COLD_BATCH_SIZE) {
+          // 补刷账号采用更小批次(3)保稳；尚未同步过的首次冷账号收紧到 6 保护 10ms CPU
+          if (this.smallBatchRetrySet.has(acc.id) && targetBatchSize > RETRY_BATCH_SIZE) {
+            targetBatchSize = RETRY_BATCH_SIZE;
+          } else if (!acc.last_email_received_at && !acc.last_checked_at && targetBatchSize > COLD_BATCH_SIZE) {
             targetBatchSize = COLD_BATCH_SIZE;
           }
 
@@ -382,7 +441,7 @@ class Scheduler {
           for (const a of batchAccounts) {
             this.inFlightSet.delete(a.id);
           }
-          if (this.activeJobs === 0 && this.queue.length === 0) {
+          if (this.activeJobs === 0 && this.queue.length === 0 && this.pendingRetryTimers.size === 0) {
             this.progressCompleted = 0;
             this.progressTotal = 0;
           }
@@ -435,6 +494,7 @@ class Scheduler {
 
     const completedIds = new Set<string>();
     const remainingFromServer: string[] = [];
+    const transientRetryIds: string[] = [];
 
     try {
       const accessTokens = this.getAccessTokensMap(accountIds);
@@ -489,6 +549,7 @@ class Scheduler {
 
             // 计算精准的本地未读数并更新账号记录
             const acc = evt.account;
+            const normalizedStatus = acc.status === 'empty' ? 'active' : acc.status;
             const localUnread = await db.emails
               .where('account_email')
               .equals(String(acc.email || '').toLowerCase())
@@ -498,7 +559,7 @@ class Scheduler {
             await db.accounts.update(acc.id, {
               refresh_token: acc.refresh_token,
               client_id: acc.client_id,
-              status: acc.status,
+              status: normalizedStatus,
               dead_reason: acc.dead_reason,
               rate_limit_until: acc.rate_limit_until,
               last_checked_at: acc.last_checked_at || Date.now(),
@@ -507,6 +568,19 @@ class Scheduler {
               latest_code: acc.latest_code,
               latest_code_time: acc.latest_code_time,
             });
+
+            // 同步成功或明确死号则清除重试记录；非死号临时报错自动补刷 1 次
+            if (normalizedStatus === 'active' || normalizedStatus === 'dead') {
+              this.autoRetryCounts.delete(acc.id);
+              this.smallBatchRetrySet.delete(acc.id);
+            } else if (normalizedStatus === 'idle' && evt.error) {
+              const tries = this.autoRetryCounts.get(acc.id) || 0;
+              if (tries < MAX_TRANSIENT_ERR_RETRIES) {
+                this.autoRetryCounts.set(acc.id, tries + 1);
+                this.smallBatchRetrySet.add(acc.id);
+                transientRetryIds.push(acc.id);
+              }
+            }
 
             this.notify();
             this.broadcastDbChanged();
@@ -519,13 +593,25 @@ class Scheduler {
         }
       );
 
-      // 恢复未被本次流覆盖的账号状态；若因服务端软预算熔断返回了 remaining_ids，重新入队无缝接力
+      // 恢复未被本次流覆盖的账号状态
+      const remainingSet = new Set(remainingFromServer);
+      const droppedRetryIds: string[] = [];
+
       for (const acc of batchAccounts) {
         if (!completedIds.has(acc.id)) {
           const prevStatus = originalStatusById.get(acc.id) || 'idle';
           await db.accounts.update(acc.id, {
             status: prevStatus === 'fetching' ? 'idle' : prevStatus,
           });
+          // 若非服务端主动熔断 remaining_ids，说明流中途被切断（如 Worker 1102/网络中断），降批自动补刷
+          if (!remainingSet.has(acc.id)) {
+            const tries = this.autoRetryCounts.get(acc.id) || 0;
+            if (tries < MAX_STREAM_DROP_RETRIES) {
+              this.autoRetryCounts.set(acc.id, tries + 1);
+              this.smallBatchRetrySet.add(acc.id);
+              droppedRetryIds.push(acc.id);
+            }
+          }
         }
       }
 
@@ -539,18 +625,32 @@ class Scheduler {
           }
         }
       }
+
+      if (droppedRetryIds.length > 0) {
+        this.scheduleAutoRetry(droppedRetryIds, 1500);
+      }
+      if (transientRetryIds.length > 0) {
+        this.scheduleAutoRetry(transientRetryIds, 2000);
+      }
     } catch (err) {
       console.warn('[SSE Batch Sync Error]', err);
-      // 恢复本批未完成账号的状态，防止卡在 fetching
-      const now = Date.now();
+      const retryAfterErrIds: string[] = [];
       for (const acc of batchAccounts) {
         if (!completedIds.has(acc.id)) {
           const prevStatus = originalStatusById.get(acc.id) || 'idle';
           await db.accounts.update(acc.id, {
             status: prevStatus === 'fetching' ? 'idle' : prevStatus,
-            last_checked_at: now,
           });
+          const tries = this.autoRetryCounts.get(acc.id) || 0;
+          if (tries < MAX_STREAM_DROP_RETRIES) {
+            this.autoRetryCounts.set(acc.id, tries + 1);
+            this.smallBatchRetrySet.add(acc.id);
+            retryAfterErrIds.push(acc.id);
+          }
         }
+      }
+      if (retryAfterErrIds.length > 0) {
+        this.scheduleAutoRetry(retryAfterErrIds, 1800);
       }
     }
   }
@@ -611,9 +711,7 @@ class Scheduler {
       }
 
       const messages = data.messages || [];
-      updates.status = messages.length === 0
-        ? (account.last_email_received_at ? (account.status === 'active' ? 'active' : 'empty') : 'empty')
-        : 'active';
+      updates.status = 'active';
 
       let latestFoundCode: string | undefined = account.latest_code;
       let latestCodeTime: string | undefined = account.latest_code_time;

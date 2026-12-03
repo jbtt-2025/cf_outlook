@@ -28,9 +28,9 @@
               class="w-full p-2 bg-zinc-50 dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 rounded-md text-zinc-800 dark:text-zinc-200 focus:outline-none"
             >
               <option value="all">全部账号 ({{ accounts.length }})</option>
-              <option value="active">仅正常活跃账号 ({{ activeCount }})</option>
+              <option value="active">仅正常账号 ({{ activeCount }})</option>
+              <option value="pending">仅待定/限流账号 ({{ pendingCount }})</option>
               <option value="dead">仅失效账号 ({{ deadCount }})</option>
-              <option value="empty">仅空箱账号 ({{ emptyCount }})</option>
             </select>
           </div>
 
@@ -104,22 +104,22 @@ defineEmits<{
   (e: 'close'): void;
 }>();
 
-const scope = ref<'all' | 'active' | 'dead' | 'empty'>('all');
+const scope = ref<'all' | 'active' | 'pending' | 'dead'>('all');
 const format = ref<'two_parts' | 'four_parts' | 'jsonl' | 'csv'>('two_parts');
 const copied = ref(false);
 
-const activeCount = computed(() => props.accounts.filter(a => a.status === 'active').length);
+const activeCount = computed(() => props.accounts.filter(a => a.status === 'active' || a.status === 'empty').length);
+const pendingCount = computed(() => props.accounts.filter(a => a.status === 'idle' || a.status === 'rate_limited').length);
 const deadCount = computed(() => props.accounts.filter(a => a.status === 'dead').length);
-const emptyCount = computed(() => props.accounts.filter(a => a.status === 'empty').length);
 
 const targetAccounts = computed(() => {
   switch (scope.value) {
     case 'active':
-      return props.accounts.filter(a => a.status === 'active');
+      return props.accounts.filter(a => a.status === 'active' || a.status === 'empty');
+    case 'pending':
+      return props.accounts.filter(a => a.status === 'idle' || a.status === 'rate_limited');
     case 'dead':
       return props.accounts.filter(a => a.status === 'dead');
-    case 'empty':
-      return props.accounts.filter(a => a.status === 'empty');
     default:
       return props.accounts;
   }
