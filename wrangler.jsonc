@@ -1,0 +1,20 @@
+{
+  // 供 Cloudflare Workers + Static Assets 与「Deploy to Cloudflare」一键部署使用。
+  // 未声明 pages_build_output_dir，因此不会影响原有 Cloudflare Pages 部署（wrangler pages deploy / ZIP 上传）。
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "cf-outlook",
+  "main": "worker/index.ts",
+  "compatibility_date": "2025-05-01",
+  "assets": {
+    "directory": "./dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*"]
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cf-outlook-db"
+    }
+  ]
+}
