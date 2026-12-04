@@ -18,6 +18,12 @@
 
 🌐 **线上演示 Demo**：[https://cf-outlook.pages.dev](https://cf-outlook.pages.dev)
 
+<br />
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jbtt-2025/cf_outlook)
+
+<sub>⚡ 一键克隆仓库、自动创建并绑定 D1 数据库、自动构建上线（零命令行，首次访问自动建表）</sub>
+
 </div>
 
 ---
@@ -25,10 +31,11 @@
 ## 📖 目录
 
 - [✨ 核心功能特性](#-核心功能特性)
-- [☁️ Cloudflare Pages 线上部署指南 (含 D1 数据库配置)](#️-cloudflare-pages-线上部署指南-含-d1-数据库配置)
-  - [📌 关键准备：创建 Cloudflare D1 数据库 (仅需 30 秒)](#-关键准备创建-cloudflare-d1-数据库-仅需-30-秒)
-  - [方式一：直接上传 ZIP 压缩包部署（零门槛，最快捷，免命令行）](#方式一直接上传-zip-压缩包部署零门槛最快捷免命令行)
-  - [方式二：Wrangler CLI 本地命令行一键部署（极客推荐，CI/CD 友好）](#方式二wrangler-cli-本地命令行一键部署极客推荐cicd-友好)
+- [☁️ Cloudflare 线上部署指南 (含 D1 数据库配置)](#️-cloudflare-线上部署指南-含-d1-数据库配置)
+  - [⚡ 方式零：点击按钮一键部署到 Cloudflare（最省心，自动创建 D1 数据库）](#-方式零点击按钮一键部署到-cloudflare最省心自动创建-d1-数据库)
+  - [📌 Pages 方式准备：创建 Cloudflare D1 数据库 (仅需 30 秒)](#-pages-方式准备创建-cloudflare-d1-数据库-仅需-30-秒)
+  - [方式一：直接上传 ZIP 压缩包部署至 Pages（零门槛，免命令行）](#方式一直接上传-zip-压缩包部署至-pages零门槛免命令行)
+  - [方式二：Wrangler CLI 本地命令行部署（极客推荐，CI/CD 友好）](#方式二wrangler-cli-本地命令行部署极客推荐cicd-友好)
   - [方式三：Fork 本 GitHub 仓库连接 Pages 自动持续部署（推荐长期维护）](#方式三fork-本-github-仓库连接-pages-自动持续部署推荐长期维护)
 - [🚀 本地开发与测试指南](#-本地开发与测试指南)
 - [📁 完整代码库目录树](#-完整代码库目录树)
@@ -97,11 +104,26 @@
 
 ---
 
-## ☁️ Cloudflare Pages 线上部署指南 (含 D1 数据库配置)
+## ☁️ Cloudflare 线上部署指南 (含 D1 数据库配置)
 
-由于本项目支持**多用户权限隔离**与**服务端凭证自动持久化**，部署时需在 Cloudflare 免费创建一个 D1 数据库并绑定至 Pages（完全免费，Cloudflare 提供每天 500 万次读取与 10 万次写入额度）。
+由于本项目支持**多用户权限隔离**与**服务端凭证自动持久化**，部署时需使用 Cloudflare 免费的 D1 数据库（每天提供 500 万次读取与 10 万次写入免费额度）。
 
-### 📌 关键准备：创建 Cloudflare D1 数据库 (仅需 30 秒)
+### ⚡ 方式零：点击按钮一键部署到 Cloudflare（最省心，自动创建 D1 数据库）
+
+> 适合希望**完全免命令行、免手动建 D1 库**的用户。该方式基于 Cloudflare Workers + Static Assets 与本仓库内置的 `wrangler.jsonc`，与 Pages 版功能 100% 一致，同样享免费额度（10 万次 API 请求/天 + 静态资源无限免计费 + 免费 D1）。
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jbtt-2025/cf_outlook)
+
+1. 点击上方 **Deploy to Cloudflare** 按钮，登录并授权你的 GitHub 与 Cloudflare 账号；
+2. Cloudflare 会自动将本仓库克隆到你的 GitHub、**自动创建并绑定名为 `DB` 的 D1 数据库**，并自动执行 `npm run build` 与 `wrangler deploy`；
+3. 部署完成后打开分配的 `https://<你的项目名>.workers.dev`（同样可在后台绑定自定义域名）；
+4. 首次访问时后端会自动初始化全部 D1 数据表并弹出「系统初始化向导」，**首位注册用户即为系统超级管理员**！
+
+---
+
+### 📌 Pages 方式准备：创建 Cloudflare D1 数据库 (仅需 30 秒)
+
+> 如果你选择下方 **方式一 / 二 / 三（Cloudflare Pages）** 部署，请先手动创建一个 D1 数据库：
 
 1. 登录 [Cloudflare 控制台 (Dashboard)](https://dash.cloudflare.com/)；
 2. 在左侧菜单点击 **存储和数据库 (Storage & Databases)** -> 选择 **D1 SQL 数据库**；
@@ -109,7 +131,7 @@
 
 ---
 
-### 方式一：直接上传 ZIP 压缩包部署（零门槛，最快捷，免命令行）
+### 方式一：直接上传 ZIP 压缩包部署至 Pages（零门槛，免命令行）
 
 > 适合无需任何本地开发环境、想要在 1 分钟内完成部署的用户。
 
@@ -141,7 +163,7 @@
 
 ---
 
-### 方式二：Wrangler CLI 本地命令行一键部署（极客推荐，CI/CD 友好）
+### 方式二：Wrangler CLI 本地命令行部署（极客推荐，CI/CD 友好）
 
 > 适合拥有 Node.js 环境、希望在本地命令行直接部署与调试的开发者。
 
@@ -151,7 +173,7 @@
      npx wrangler d1 create cf-outlook-db
      ```
      *(终端会输出 `database_name` 与 `database_id`)*。
-   - 将根目录下的 `.env.example` 复制为 `.env` 并填写 Cloudflare 凭证。
+   - 将根目录下的 `.env.example` 复制为 `.env` 并取消注释填写 Cloudflare 凭证（如本地已 `npx wrangler login` 则可跳过）。
 2. **安装依赖并编译打包**：
    ```bash
    npm install
@@ -159,7 +181,10 @@
    ```
 3. **一键推送部署**：
    ```bash
-   npx wrangler pages deploy dist --project-name=cf-outlook --branch=main
+   # 部署至 Cloudflare Pages（推荐，保持与原有 Pages 项目兼容）
+   npm run deploy:pages
+   # 或直接部署至 Cloudflare Workers + Static Assets（自动创建/绑定 D1）
+   npm run build && npm run deploy
    ```
 4. **绑定 D1 数据库**：
    - 在 Cloudflare 控制台进入部署好的 `cf-outlook` Pages 项目 -> **设置 (Settings)** -> **函数 (Functions)** -> **D1 数据库绑定** -> 添加绑定名 **`DB`** 指向 `cf-outlook-db`。
@@ -223,8 +248,12 @@ cf_outlook/
 │   ├── [[route]].ts               # 【全栈路由总入口】Cloudflare Pages 边缘网关 (认证/管理/邮箱/同步)
 │   ├── auth.ts                    # 【安全认证】WebCrypto PBKDF2 密码加盐散列与 HMAC JWT 签发核验
 │   ├── captcha.ts                 # 【防穷举】纯原生无状态矢量 SVG 图形验证码引擎 (HMAC-SHA256)
-│   └── db.ts                      # 【数据访问】Cloudflare D1 边缘数据库适配层与迁移服务
+│   ├── db.ts                      # 【数据访问】Cloudflare D1 边缘数据库适配层与迁移服务
+│   └── graph.ts                   # 【微软协议】OAuth 多端点轮换与 Graph $batch 批量同步引擎
+├── worker/
+│   └── index.ts                   # 【Workers 适配入口】供 Deploy to Cloudflare 一键部署与 Workers Static Assets 使用
 ├── public/_routes.json             # Pages 路由优化配置
+├── wrangler.jsonc                 # Workers + Static Assets + D1 自动配置（不影响 Pages 部署）
 ├── src/
 │   ├── types/api.ts                # 前后端 100% 共享的 TypeScript 契约定义
 │   ├── db/index.ts                 # 客户端本地缓存与状态管理 (Dexie.js)
