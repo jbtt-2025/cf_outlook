@@ -1,12 +1,42 @@
 <template>
-  <div class="flex flex-col h-full bg-white dark:bg-zinc-950 border-l border-zinc-200 dark:border-zinc-800">
+  <div class="flex flex-col h-full bg-white dark:bg-zinc-950 lg:border-l border-zinc-200 dark:border-zinc-800">
+    <!-- 手机端顶部返回与快捷操作栏 -->
+    <div
+      v-if="email"
+      class="flex lg:hidden items-center justify-between gap-2 px-3 py-2 border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50/90 dark:bg-zinc-900/70 shrink-0"
+    >
+      <button
+        @click="$emit('back')"
+        class="inline-flex items-center space-x-1 px-2.5 py-1.5 rounded-lg bg-white dark:bg-zinc-800 border border-zinc-200 dark:border-zinc-700 text-xs font-medium text-zinc-700 dark:text-zinc-200 active:bg-zinc-100 dark:active:bg-zinc-700 transition shrink-0"
+        data-testid="mobile-back-to-list"
+      >
+        <span>←</span>
+        <span>返回列表</span>
+      </button>
+
+      <div class="flex items-center space-x-1.5 shrink-0">
+        <button
+          @click="$emit('toggle-read', email)"
+          class="text-xs px-2.5 py-1.5 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 text-zinc-700 dark:text-zinc-200 transition"
+        >
+          {{ email.is_read ? '标未读' : '标已读' }}
+        </button>
+        <button
+          @click="$emit('delete', email.id)"
+          class="text-xs px-2.5 py-1.5 rounded-lg border border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/30 text-red-600 dark:text-red-400 transition"
+        >
+          删除
+        </button>
+      </div>
+    </div>
+
     <!-- 头部信息 -->
-    <div v-if="email" class="p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-3">
-      <div class="flex items-start justify-between gap-4">
-        <h2 class="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words">
+    <div v-if="email" class="p-3 sm:p-4 border-b border-zinc-200 dark:border-zinc-800 space-y-2.5 sm:space-y-3 shrink-0">
+      <div class="flex items-start justify-between gap-3">
+        <h2 class="text-sm sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug break-words min-w-0">
           {{ email.subject || '(无主题)' }}
         </h2>
-        <div class="flex items-center space-x-2 shrink-0">
+        <div class="hidden lg:flex items-center space-x-2 shrink-0">
           <span v-if="email.is_junk" class="px-2 py-0.5 text-xs bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 rounded font-medium">
             垃圾邮件 (Junk)
           </span>
@@ -28,28 +58,31 @@
       </div>
 
       <div class="flex flex-col sm:flex-row sm:items-center justify-between text-xs text-zinc-500 gap-1">
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 break-all">
+          <span v-if="email.is_junk" class="lg:hidden px-1.5 py-0.5 text-[10px] bg-amber-100 text-amber-800 dark:bg-amber-950/80 dark:text-amber-300 rounded font-medium">
+            垃圾邮件
+          </span>
           <span class="font-medium text-zinc-800 dark:text-zinc-200">{{ email.sender_name || email.sender_address }}</span>
-          <span class="text-zinc-400">&lt;{{ email.sender_address }}&gt;</span>
-          <span class="text-zinc-300 dark:text-zinc-700">|</span>
-          <span class="text-zinc-400">接收邮箱: {{ email.account_email }}</span>
+          <span class="text-zinc-400 text-[11px]">&lt;{{ email.sender_address }}&gt;</span>
+          <span class="hidden sm:inline text-zinc-300 dark:text-zinc-700">|</span>
+          <span class="text-zinc-400 text-[11px]">接收: {{ email.account_email }}</span>
         </div>
-        <div class="text-zinc-400">{{ formatDate(email.received_at) }}</div>
+        <div class="text-zinc-400 text-[11px] shrink-0">{{ formatDate(email.received_at) }}</div>
       </div>
 
       <!-- 智能提取的验证码高亮卡片 -->
-      <div v-if="email.extracted_code" class="p-3 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/80 rounded-lg flex items-center justify-between shadow-sm">
-        <div class="flex items-center space-x-3">
-          <span class="text-xs font-semibold text-blue-700 dark:text-blue-300 flex items-center gap-1">
-            <span class="text-base">⚡</span> 提取到验证码:
+      <div v-if="email.extracted_code" class="p-2.5 sm:p-3 bg-blue-50/80 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/80 rounded-lg flex flex-wrap items-center justify-between gap-2 shadow-sm">
+        <div class="flex items-center space-x-2 sm:space-x-3 min-w-0">
+          <span class="text-xs font-semibold text-blue-700 dark:text-blue-300 flex items-center gap-1 shrink-0">
+            <span class="text-base">⚡</span> 验证码:
           </span>
-          <span class="font-mono text-2xl font-black tracking-widest text-blue-800 dark:text-blue-200 select-all">
+          <span class="font-mono text-xl sm:text-2xl font-black tracking-widest text-blue-800 dark:text-blue-200 select-all">
             {{ email.extracted_code }}
           </span>
         </div>
         <button
           @click="copyCode(email.extracted_code)"
-          class="px-3.5 py-1.5 text-xs font-medium rounded-md transition shadow-sm"
+          class="px-3.5 py-1.5 text-xs font-medium rounded-md transition shadow-sm shrink-0"
           :class="copied ? 'bg-emerald-600 text-white' : 'bg-blue-600 hover:bg-blue-700 text-white'"
         >
           {{ copied ? '已复制 ✔' : '一键复制' }}
@@ -57,8 +90,8 @@
       </div>
 
       <!-- 视图切换与报头查看 -->
-      <div class="flex items-center justify-between pt-1">
-        <div class="flex space-x-1 border-b border-transparent">
+      <div class="flex items-center justify-between pt-0.5 overflow-x-auto">
+        <div class="flex space-x-1 border-b border-transparent shrink-0">
           <button
             @click="activeView = 'html'"
             class="px-3 py-1 text-xs font-medium rounded-md transition"
@@ -154,6 +187,7 @@ import type { StoredEmail } from '../../db';
 
 const props = defineProps<{ email?: StoredEmail | null; loadingBody?: boolean }>();
 defineEmits<{
+  (e: 'back'): void;
   (e: 'toggle-read', email: StoredEmail): void;
   (e: 'delete', id: string): void;
 }>();

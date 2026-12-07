@@ -1,7 +1,7 @@
 <template>
-  <div class="flex flex-col h-full bg-white dark:bg-zinc-950 border-r border-zinc-200 dark:border-zinc-800">
+  <div class="flex flex-col h-full bg-white dark:bg-zinc-950 lg:border-r border-zinc-200 dark:border-zinc-800">
     <!-- 顶部搜索栏、过滤 Tab 与一键/批量操作条 -->
-    <div class="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2">
+    <div class="p-3 border-b border-zinc-200 dark:border-zinc-800 space-y-2 shrink-0">
       <div class="flex items-center space-x-2">
         <div class="relative flex-1">
           <svg class="w-4 h-4 absolute left-2.5 top-2.5 text-zinc-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -57,7 +57,7 @@
       <!-- 快捷一键操作条 (非多选态) -->
       <div
         v-if="!selectionActive"
-        class="flex items-center justify-between gap-1.5 pt-0.5 text-[11px]"
+        class="flex flex-wrap items-center justify-between gap-1.5 pt-0.5 text-[11px]"
       >
         <button
           @click="enterSelectionMode"

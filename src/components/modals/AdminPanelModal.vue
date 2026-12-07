@@ -1,13 +1,13 @@
 <template>
   <div
     v-if="show"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
   >
     <div
-      class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[85vh] flex flex-col overflow-hidden"
+      class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-4xl max-h-[90dvh] flex flex-col overflow-hidden"
     >
       <!-- 头部 -->
-      <div class="px-6 py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-900/50 shrink-0">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-100 dark:border-zinc-800 flex items-center justify-between bg-zinc-50/50 dark:bg-zinc-900/50 shrink-0">
         <div class="flex items-center space-x-2.5">
           <span class="text-xl">🛡️</span>
           <div>
@@ -35,13 +35,13 @@
       </div>
 
       <!-- 用户列表表格 -->
-      <div class="flex-1 overflow-auto p-6">
+      <div class="flex-1 overflow-auto p-3 sm:p-6">
         <div v-if="loading" class="py-12 text-center text-xs text-zinc-400">
           加载用户数据中...
         </div>
 
-        <div v-else class="border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-hidden shadow-sm">
-          <table class="w-full text-left border-collapse text-xs">
+        <div v-else class="border border-zinc-200 dark:border-zinc-800 rounded-xl overflow-x-auto shadow-sm">
+          <table class="w-full min-w-[640px] text-left border-collapse text-xs">
             <thead>
               <tr class="border-b border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-900/80 text-zinc-600 dark:text-zinc-400 font-medium">
                 <th class="py-3 px-4">用户名</th>

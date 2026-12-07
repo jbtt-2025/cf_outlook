@@ -1,8 +1,8 @@
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-    <div class="w-full max-w-xl bg-white dark:bg-zinc-900 rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col max-h-[90vh] overflow-hidden">
+  <div v-if="show" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+    <div class="w-full max-w-xl bg-white dark:bg-zinc-900 rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col max-h-[92dvh] overflow-hidden">
       <!-- 头部 -->
-      <div class="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
         <div>
           <h3 class="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <span>💾</span> 导出账号与凭证
@@ -18,7 +18,7 @@
       </div>
 
       <!-- 内容主体 -->
-      <div class="p-6 overflow-y-auto space-y-4 text-xs">
+      <div class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
         <!-- 筛选与格式选项 -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
           <div>
@@ -66,22 +66,22 @@
       </div>
 
       <!-- 模态框底部按钮 -->
-      <div class="px-6 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/50 flex items-center justify-between">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/50 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 shrink-0">
         <div class="text-zinc-400 text-[11px]">
           共选中 {{ targetAccounts.length }} 个凭据
         </div>
-        <div class="flex items-center space-x-2.5">
+        <div class="flex items-center space-x-2 sm:space-x-2.5">
           <button
             @click="copyToClipboard"
             :disabled="targetAccounts.length === 0"
-            class="px-4 py-2 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 rounded-lg text-xs font-medium transition disabled:opacity-50"
+            class="flex-1 sm:flex-none px-3 sm:px-4 py-2 border border-zinc-300 dark:border-zinc-700 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-800 dark:text-zinc-200 rounded-lg text-xs font-medium transition disabled:opacity-50"
           >
             {{ copied ? '已复制到剪贴板 ✔' : '复制到剪贴板' }}
           </button>
           <button
             @click="downloadFile"
             :disabled="targetAccounts.length === 0"
-            class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition disabled:opacity-50"
+            class="flex-1 sm:flex-none px-3 sm:px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition disabled:opacity-50"
           >
             下载文件 (.{{ getFileExt() }})
           </button>

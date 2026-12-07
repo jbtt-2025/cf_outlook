@@ -1,17 +1,35 @@
 <template>
-  <div class="flex flex-col h-screen w-screen overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
+  <div class="flex flex-col h-screen h-[100dvh] w-full overflow-hidden bg-white dark:bg-zinc-950 text-zinc-900 dark:text-zinc-100">
     <!-- 顶部极简导航栏 -->
-    <header class="h-12 border-b border-zinc-200 dark:border-zinc-800 px-4 flex items-center justify-between bg-zinc-50/80 dark:bg-zinc-900/50 backdrop-blur-sm shrink-0 select-none">
-      <div class="flex items-center space-x-3">
-        <div class="flex items-center space-x-2">
-          <span class="text-xl">⚡</span>
-          <span class="font-bold text-sm tracking-tight bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent">
-            Outlook 批量邮箱工作台
+    <header class="h-12 border-b border-zinc-200 dark:border-zinc-800 px-2.5 sm:px-4 flex items-center justify-between gap-2 bg-zinc-50/80 dark:bg-zinc-900/50 backdrop-blur-sm shrink-0 select-none">
+      <div class="flex items-center space-x-2 min-w-0">
+        <!-- 手机端导航抽屉开关 -->
+        <button
+          @click="mobileNavOpen = !mobileNavOpen"
+          class="lg:hidden relative p-1.5 -ml-1 rounded-lg text-zinc-600 dark:text-zinc-300 hover:bg-zinc-200/70 dark:hover:bg-zinc-800 transition shrink-0"
+          aria-label="打开导航菜单"
+          title="打开导航与同步菜单"
+          data-testid="mobile-menu-btn"
+        >
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"></path>
+          </svg>
+          <span
+            v-if="runningJobs > 0"
+            class="absolute top-1 right-1 w-2 h-2 rounded-full bg-blue-500 animate-pulse"
+          ></span>
+        </button>
+
+        <div class="flex items-center space-x-1.5 sm:space-x-2 min-w-0">
+          <span class="text-lg sm:text-xl shrink-0">⚡</span>
+          <span class="font-bold text-xs sm:text-sm tracking-tight bg-gradient-to-r from-blue-600 to-indigo-600 bg-clip-text text-transparent truncate">
+            <span class="hidden sm:inline">Outlook 批量邮箱工作台</span>
+            <span class="sm:hidden">{{ mobileHeaderTitle }}</span>
           </span>
         </div>
       </div>
 
-      <div class="flex items-center space-x-2.5">
+      <div class="flex items-center space-x-1 sm:space-x-2.5 shrink-0">
         <!-- 统计微标 -->
         <div class="hidden md:flex items-center space-x-2 text-xs text-zinc-500 mr-2">
           <span>总邮箱: <b class="text-zinc-800 dark:text-zinc-200 font-mono tabular-nums">{{ accounts.length }}</b></span>
@@ -21,17 +39,17 @@
 
         <!-- 用户登录与权限身份区域 -->
         <template v-if="currentUser">
-          <div class="flex items-center space-x-1.5 px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 text-xs font-medium">
-            <span class="text-zinc-700 dark:text-zinc-200 font-semibold">{{ currentUser.username }}</span>
+          <div class="flex items-center space-x-1.5 px-2 sm:px-2.5 py-1 rounded-lg bg-zinc-100 dark:bg-zinc-800/80 text-xs font-medium max-w-[96px] sm:max-w-none">
+            <span class="text-zinc-700 dark:text-zinc-200 font-semibold truncate">{{ currentUser.username }}</span>
             <span
               v-if="currentUser.role === 'admin'"
-              class="text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300"
+              class="hidden sm:inline-block text-[10px] px-1.5 py-0.2 rounded-full font-bold bg-purple-100 dark:bg-purple-950 text-purple-700 dark:text-purple-300 shrink-0"
             >
               管理员
             </span>
             <span
               v-else
-              class="text-[10px] px-1.5 py-0.2 rounded-full font-medium bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300"
+              class="hidden sm:inline-block text-[10px] px-1.5 py-0.2 rounded-full font-medium bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 shrink-0"
             >
               普通用户
             </span>
@@ -40,7 +58,7 @@
           <button
             v-if="currentUser.role === 'admin'"
             @click="showAdminModal = true"
-            class="px-2 py-1 rounded-lg text-xs font-medium bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 transition flex items-center space-x-1"
+            class="px-2 py-1 rounded-lg text-xs font-medium bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 dark:hover:bg-purple-900 border border-purple-200 dark:border-purple-800 text-purple-700 dark:text-purple-300 transition flex items-center space-x-1 shrink-0"
             title="打开用户管理"
           >
             <span>🛡️</span>
@@ -49,7 +67,7 @@
 
           <button
             @click="showPasswordModal = true"
-            class="p-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition"
+            class="p-1.5 rounded-lg text-xs text-zinc-600 dark:text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition shrink-0"
             title="修改个人密码"
           >
             <span>🔑</span>
@@ -57,7 +75,7 @@
 
           <button
             @click="handleLogout"
-            class="p-1.5 rounded-lg text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition"
+            class="p-1.5 rounded-lg text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition shrink-0"
             title="退出当前账号"
           >
             <span>🚪</span>
@@ -67,17 +85,17 @@
         <template v-else>
           <button
             @click="showAuthModal = true"
-            class="px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition shadow-sm"
+            class="px-2.5 sm:px-3 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-medium transition shadow-sm shrink-0"
           >
             登录 / 注册
           </button>
         </template>
 
-        <div class="h-4 w-[1px] bg-zinc-200 dark:border-zinc-800 my-auto"></div>
+        <div class="hidden sm:block h-4 w-[1px] bg-zinc-200 dark:bg-zinc-800 my-auto"></div>
 
         <button
           @click="toggleDarkMode"
-          class="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition text-sm"
+          class="p-1.5 rounded-lg text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition text-sm shrink-0"
           :title="isDark ? '切换亮色模式' : '切换暗黑模式'"
         >
           <span v-if="isDark">☀️</span>
@@ -86,10 +104,38 @@
       </div>
     </header>
 
-    <!-- 三栏主布局工作台 (Shadcn Mail 3-column Layout) -->
-    <main class="flex-1 flex overflow-hidden">
-      <!-- 栏 1: 左侧导航栏与账号选择 -->
-      <aside class="w-64 shrink-0 flex flex-col h-full bg-zinc-50/50 dark:bg-zinc-900/30">
+    <!-- 响应式三栏主布局工作台（桌面端固定三栏，手机/平板端自动切换为抽屉导航 + 列表/详情单栏钻取） -->
+    <main class="flex-1 flex overflow-hidden relative">
+      <!-- 手机端导航抽屉遮罩层 -->
+      <div
+        v-if="mobileNavOpen"
+        @click="mobileNavOpen = false"
+        class="fixed inset-0 z-30 bg-black/50 backdrop-blur-[1px] lg:hidden"
+        data-testid="mobile-drawer-backdrop"
+      ></div>
+
+      <!-- 栏 1: 左侧导航栏与账号选择（桌面端常驻，手机端滑出抽屉） -->
+      <aside
+        class="fixed inset-y-0 left-0 z-40 w-[280px] max-w-[85vw] flex flex-col h-full bg-zinc-50 dark:bg-zinc-900 shadow-2xl lg:shadow-none transform transition-transform duration-200 ease-out lg:static lg:translate-x-0 lg:w-64 lg:shrink-0 lg:bg-zinc-50/50 lg:dark:bg-zinc-900/30"
+        :class="mobileNavOpen ? 'translate-x-0 visible' : '-translate-x-full invisible lg:visible'"
+        data-testid="mobile-nav-drawer"
+      >
+        <!-- 手机端抽屉顶栏 -->
+        <div class="flex lg:hidden items-center justify-between px-3 py-2.5 border-b border-zinc-200 dark:border-zinc-800 bg-white/90 dark:bg-zinc-950/80 shrink-0">
+          <div class="flex items-center space-x-2 text-xs font-bold text-zinc-800 dark:text-zinc-100">
+            <span>⚡</span>
+            <span>工作台导航</span>
+          </div>
+          <button
+            @click="mobileNavOpen = false"
+            class="p-1 rounded-md text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-sm"
+            aria-label="关闭导航菜单"
+            data-testid="mobile-drawer-close"
+          >
+            ✕
+          </button>
+        </div>
+
         <AccountSwitcher
           :accounts="accounts"
           :selectedAccount="selectedAccount"
@@ -98,7 +144,7 @@
         />
 
         <MailNav
-          class="flex-1 overflow-hidden"
+          class="flex-1 min-h-0 overflow-hidden"
           :activeFolder="activeFolder"
           :accounts="accounts"
           :unreadCount="totalUnreadCount"
@@ -109,15 +155,15 @@
           :pollInterval="pollInterval"
           :runningJobs="runningJobs"
           :syncProgress="syncProgress"
-          @update:activeFolder="activeFolder = $event"
+          @update:activeFolder="handleSelectFolder"
           @update:concurrency="handleSetConcurrency"
           @update:pollInterval="handleSetPollInterval"
           @toggle-polling="handleTogglePolling"
-          @open-import="showImportModal = true"
-          @open-export="showExportModal = true"
-          @check-all="handleCheckAll"
-          @retry-pending="handleRetryPending"
-          @purge-dead="handlePurgeDead"
+          @open-import="mobileNavOpen = false; showImportModal = true"
+          @open-export="mobileNavOpen = false; showExportModal = true"
+          @check-all="mobileNavOpen = false; handleCheckAll()"
+          @retry-pending="mobileNavOpen = false; handleRetryPending()"
+          @purge-dead="mobileNavOpen = false; handlePurgeDead()"
         />
       </aside>
 
@@ -136,8 +182,11 @@
       </template>
 
       <template v-else>
-        <!-- 栏 2: 中间邮件卡片列表 -->
-        <section class="w-80 md:w-96 shrink-0 h-full overflow-hidden flex flex-col">
+        <!-- 栏 2: 中间邮件卡片列表（手机端未选邮件时全宽显示，选中邮件后退让给正文阅读） -->
+        <section
+          class="w-full lg:w-80 xl:w-96 shrink-0 h-full overflow-hidden flex-col"
+          :class="selectedEmail ? 'hidden lg:flex' : 'flex'"
+        >
           <MailList
             :emails="displayedEmails"
             :selectedEmail="selectedEmail"
@@ -154,11 +203,15 @@
           />
         </section>
 
-        <!-- 栏 3: 右侧正文沙箱阅读面板 -->
-        <section class="flex-1 h-full overflow-hidden">
+        <!-- 栏 3: 右侧正文沙箱阅读面板（手机端选中邮件时全宽显示，带返回列表按钮） -->
+        <section
+          class="flex-1 min-w-0 h-full overflow-hidden flex-col"
+          :class="selectedEmail ? 'flex' : 'hidden lg:flex'"
+        >
           <MailDisplay
             :email="selectedEmail"
             :loadingBody="loadingEmailBody"
+            @back="selectedEmail = null"
             @toggle-read="handleToggleRead"
             @delete="handleDeleteEmail"
           />
@@ -204,7 +257,7 @@
     <transition name="fade">
       <div
         v-if="toastMessage"
-        class="fixed bottom-6 right-6 z-50 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center space-x-2 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 border border-zinc-700/50 max-w-md"
+        class="fixed bottom-4 left-4 right-4 sm:left-auto sm:bottom-6 sm:right-6 z-50 px-4 py-2.5 rounded-lg shadow-xl text-xs font-medium flex items-center justify-center sm:justify-start space-x-2 bg-zinc-900 text-white dark:bg-white dark:text-zinc-900 border border-zinc-700/50 sm:max-w-md"
       >
         <span>{{ toastMessage }}</span>
       </div>
@@ -297,10 +350,18 @@ const runningJobs = ref(0);
 const isAccountRefreshing = ref(false);
 const syncProgress = ref<SyncProgress>({ active: false, completed: 0, total: 0, pausedByVisibility: false });
 
-// 弹窗状态
+// 弹窗与移动端导航状态
 const showImportModal = ref(false);
 const showExportModal = ref(false);
+const mobileNavOpen = ref(false);
 const toastMessage = ref<string | null>(null);
+
+const mobileHeaderTitle = computed(() => {
+  if (activeFolder.value === 'accounts') return '账号管理';
+  if (activeFolder.value === 'code_radar') return '验证码雷达';
+  if (activeFolder.value === 'junk') return '垃圾邮件';
+  return selectedAccount.value ? selectedAccount.value.email : '收件箱';
+});
 
 // 暗黑模式
 const isDark = ref(false);
@@ -484,6 +545,13 @@ async function handleLogout() {
 function handleSelectAccount(account: OutlookAccount | null) {
   selectedAccount.value = account;
   selectedEmail.value = null;
+  mobileNavOpen.value = false;
+}
+
+function handleSelectFolder(folder: 'inbox' | 'code_radar' | 'junk' | 'accounts') {
+  activeFolder.value = folder;
+  selectedEmail.value = null;
+  mobileNavOpen.value = false;
 }
 
 function queueAutoRead(emailId: string) {
@@ -523,6 +591,8 @@ async function flushAutoReadQueue(useKeepalive = false) {
 }
 
 async function handleSelectEmail(email: StoredEmail) {
+  const needsBodyFetch = !email.body_loaded && !email.body_html && Boolean(getStoredToken());
+  loadingEmailBody.value = needsBodyFetch;
   selectedEmail.value = email;
 
   if (!email.is_read) {
@@ -534,9 +604,7 @@ async function handleSelectEmail(email: StoredEmail) {
   }
 
   // 按需懒加载邮件正文与原始报头（已缓存或本地已有 body_html 时 0 请求）
-  const needsBodyFetch = !email.body_loaded && !email.body_html && Boolean(getStoredToken());
   if (needsBodyFetch) {
-    loadingEmailBody.value = true;
     const targetId = email.id;
     try {
       const res = await api.get<{ success: boolean; email: any }>(`/api/emails/${encodeURIComponent(targetId)}`);
