@@ -123,13 +123,13 @@
             <span
               v-for="tag in acc.tags"
               :key="tag"
-              class="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[10px] font-medium"
+              class="px-2 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[11px] leading-tight font-medium break-all"
             >
               {{ tag }}
             </span>
             <button
               @click.stop="openTagModal(acc)"
-              class="px-1.5 py-0.5 text-[10px] rounded border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:text-blue-600 dark:text-zinc-400 transition"
+              class="px-2 py-0.5 text-[11px] leading-tight rounded border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:text-blue-600 dark:text-zinc-400 transition shrink-0"
             >
               🏷️ {{ (!acc.tags || acc.tags.length === 0) ? '+ 标签' : '改标签' }}
             </button>
@@ -165,28 +165,28 @@
         </div>
       </div>
 
-      <!-- 桌面端固定列宽表格 -->
-      <table class="hidden md:table w-full min-w-[1000px] table-fixed text-left text-xs border-collapse">
+      <!-- 桌面端固定列宽表格（邮箱与标签两列自适应均分剩余宽度，既保证宽屏充分展示标签，又保持同步零抖动） -->
+      <table class="hidden md:table w-full min-w-[940px] table-fixed text-left text-xs border-collapse">
         <colgroup>
-          <col class="w-[102px]" />
+          <col class="w-[98px]" />
           <col />
-          <col class="w-[108px]" />
-          <col class="w-[126px]" />
-          <col class="w-[84px]" />
-          <col class="w-[88px]" />
-          <col class="w-[116px]" />
-          <col class="w-[208px]" />
+          <col class="w-[102px]" />
+          <col class="w-[118px]" />
+          <col class="w-[76px]" />
+          <col class="hidden 2xl:table-column w-[84px]" />
+          <col />
+          <col class="w-[196px]" />
         </colgroup>
         <thead class="bg-zinc-50 dark:bg-zinc-900/80 text-zinc-500 dark:text-zinc-400 sticky top-0 border-b border-zinc-200 dark:border-zinc-800 backdrop-blur-sm z-10">
           <tr>
-            <th class="py-2.5 px-2.5 font-semibold">状态</th>
-            <th class="py-2.5 px-2.5 font-semibold">邮箱账号</th>
-            <th class="py-2.5 px-2.5 font-semibold">最新验证码</th>
-            <th class="py-2.5 px-2.5 font-semibold">导入时间</th>
-            <th class="py-2.5 px-2.5 font-semibold">最后同步</th>
-            <th class="py-2.5 px-2.5 font-semibold">Client ID</th>
-            <th class="py-2.5 px-2.5 font-semibold">标签与注释</th>
-            <th class="py-2.5 px-2.5 font-semibold text-right">操作</th>
+            <th class="py-2.5 px-2 font-semibold">状态</th>
+            <th class="py-2.5 px-2 font-semibold">邮箱账号</th>
+            <th class="py-2.5 px-2 font-semibold">最新验证码</th>
+            <th class="py-2.5 px-2 font-semibold">导入时间</th>
+            <th class="py-2.5 px-2 font-semibold">最后同步</th>
+            <th class="hidden 2xl:table-cell py-2.5 px-2 font-semibold">Client ID</th>
+            <th class="py-2.5 px-2 font-semibold">标签与注释</th>
+            <th class="py-2.5 px-2 font-semibold text-right">操作</th>
           </tr>
         </thead>
         <tbody class="divide-y divide-zinc-100 dark:divide-zinc-800/60 text-zinc-800 dark:text-zinc-200">
@@ -196,7 +196,7 @@
             class="hover:bg-zinc-50/80 dark:hover:bg-zinc-900/50 transition-colors group"
           >
             <!-- 状态（固定宽高 + 统一 border，防止切换状态时行高/列宽抖动） -->
-            <td class="py-2.5 px-2.5 whitespace-nowrap">
+            <td class="py-2.5 px-2 whitespace-nowrap">
               <span
                 class="inline-flex items-center justify-center gap-1 w-[82px] h-[22px] px-1.5 rounded-full text-[11px] font-medium border"
                 :class="getStatusBadgeClass(acc.status)"
@@ -208,7 +208,7 @@
             </td>
 
             <!-- 邮箱账号（带一键快捷复制图标） -->
-            <td class="py-2.5 px-2.5 font-medium select-all">
+            <td class="py-2.5 px-2 font-medium select-all">
               <div class="flex items-center space-x-1.5 h-[22px] min-w-0">
                 <span class="font-mono text-zinc-900 dark:text-zinc-100 truncate" :title="acc.email">{{ acc.email }}</span>
                 <button
@@ -230,7 +230,7 @@
             </td>
 
             <!-- 最新验证码（固定高度容器防行高跳动） -->
-            <td class="py-2.5 px-2.5 font-mono whitespace-nowrap">
+            <td class="py-2.5 px-2 font-mono whitespace-nowrap">
               <div class="h-[22px] flex items-center">
                 <div v-if="acc.latest_code" class="inline-flex items-center space-x-1 px-1.5 h-[22px] bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded text-blue-700 dark:text-blue-300 font-bold tabular-nums">
                   <span>⚡ {{ acc.latest_code }}</span>
@@ -247,49 +247,51 @@
             </td>
 
             <!-- 导入时间 -->
-            <td class="py-2.5 px-2.5 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums" :title="acc.created_at ? new Date(acc.created_at).toLocaleString() : ''">
+            <td class="py-2.5 px-2 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums" :title="acc.created_at ? new Date(acc.created_at).toLocaleString() : ''">
               {{ formatDateTime(acc.created_at) }}
             </td>
 
             <!-- 最后同步时间（固定 24h HH:mm:ss + 等宽数字，防宽度跳变） -->
-            <td class="py-2.5 px-2.5 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums">
+            <td class="py-2.5 px-2 text-zinc-500 text-[11px] whitespace-nowrap font-mono tabular-nums">
               {{ formatTime(acc.last_checked_at) }}
             </td>
 
-            <!-- Client ID -->
-            <td class="py-2.5 px-2.5 font-mono text-[11px] text-zinc-400 truncate" :title="acc.client_id">
+            <!-- Client ID（超宽屏 2xl 展示，常规笔记本优先把宽度留给邮箱和标签） -->
+            <td class="hidden 2xl:table-cell py-2.5 px-2 font-mono text-[11px] text-zinc-400 truncate" :title="acc.client_id">
               {{ acc.client_id ? acc.client_id.slice(0, 8) + '...' : '默认' }}
             </td>
 
-            <!-- 标签与注释 (支持点击直接修改) -->
-            <td class="py-2.5 px-2.5">
-              <div class="flex flex-wrap items-center gap-1">
-                <span
+            <!-- 标签与注释（完整展示不截断，支持点击标签或按钮直接修改） -->
+            <td class="py-2.5 px-2" data-testid="account-tags-cell">
+              <div class="flex flex-wrap items-center gap-1.5">
+                <button
                   v-for="tag in acc.tags"
                   :key="tag"
-                  class="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[10px] font-medium truncate max-w-[84px]"
-                  :title="tag"
+                  type="button"
+                  @click.stop="openTagModal(acc)"
+                  class="px-2 py-0.5 bg-blue-50 hover:bg-blue-100 dark:bg-blue-950/60 dark:hover:bg-blue-900/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[11px] leading-tight font-medium break-words text-left transition"
+                  :title="`${tag}（点击修改标签）`"
                 >
                   {{ tag }}
-                </span>
+                </button>
                 <!-- 修改/添加标签按钮 -->
                 <button
                   @click.stop="openTagModal(acc)"
-                  class="px-1.5 py-0.5 text-[10px] rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition flex items-center gap-0.5 shrink-0"
+                  class="px-1.5 py-0.5 text-[11px] leading-tight rounded text-zinc-400 hover:text-blue-600 dark:hover:text-blue-400 hover:bg-zinc-100 dark:hover:bg-zinc-800 transition inline-flex items-center gap-0.5 shrink-0"
                   title="修改此账号的标签注释"
                 >
                   <span>🏷️</span>
-                  <span>{{ (!acc.tags || acc.tags.length === 0) ? '+ 标签' : '修改' }}</span>
+                  <span v-if="!acc.tags || acc.tags.length === 0">+ 标签</span>
                 </button>
               </div>
             </td>
 
             <!-- 操作 -->
-            <td class="py-2.5 px-2.5 text-right whitespace-nowrap">
+            <td class="py-2.5 px-2 text-right whitespace-nowrap">
               <div class="flex items-center justify-end space-x-1">
                 <button
                   @click="copyEmail(acc.email)"
-                  class="min-w-[58px] text-center px-1.5 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
+                  class="min-w-[56px] text-center px-1.5 py-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] transition"
                   title="一键复制该邮箱地址"
                 >
                   {{ copiedEmail === acc.email ? '已复制 ✔' : '复制邮箱' }}
