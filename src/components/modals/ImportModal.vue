@@ -1,8 +1,8 @@
 <template>
-  <div v-if="show" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-    <div class="w-full max-w-2xl bg-white dark:bg-zinc-900 rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col max-h-[90vh] overflow-hidden">
+  <div v-if="show" class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm">
+    <div class="w-full max-w-2xl bg-white dark:bg-zinc-900 rounded-xl shadow-2xl border border-zinc-200 dark:border-zinc-800 flex flex-col max-h-[92dvh] overflow-hidden">
       <!-- 模态框头部 -->
-      <div class="px-6 py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-b border-zinc-200 dark:border-zinc-800 flex items-center justify-between shrink-0">
         <div>
           <h3 class="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
             <span>📥</span> 批量导入账号凭证
@@ -18,7 +18,7 @@
       </div>
 
       <!-- 内容主体 -->
-      <div class="p-6 overflow-y-auto space-y-4 text-xs">
+      <div class="p-4 sm:p-6 overflow-y-auto space-y-4 text-xs">
         <!-- 文本输入区 -->
         <div>
           <div class="flex items-center justify-between mb-1.5">
@@ -87,8 +87,8 @@ email----password----client_id----refresh_token
             <span>解析预览 (前 5 条)：</span>
             <span class="text-emerald-600 dark:text-emerald-400">格式有效</span>
           </div>
-          <div class="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-hidden max-h-36 overflow-y-auto font-mono text-[11px]">
-            <table class="w-full text-left divide-y divide-zinc-200 dark:divide-zinc-800">
+          <div class="border border-zinc-200 dark:border-zinc-800 rounded-lg overflow-auto max-h-36 font-mono text-[11px]">
+            <table class="w-full min-w-[420px] text-left divide-y divide-zinc-200 dark:divide-zinc-800">
               <thead class="bg-zinc-100 dark:bg-zinc-800/80 text-zinc-500">
                 <tr>
                   <th class="p-2">#</th>
@@ -125,7 +125,7 @@ email----password----client_id----refresh_token
       </div>
 
       <!-- 模态框底部按钮 -->
-      <div class="px-6 py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/50 flex items-center justify-end space-x-3">
+      <div class="px-4 sm:px-6 py-3.5 sm:py-4 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50 dark:bg-zinc-950/50 flex items-center justify-end space-x-2.5 sm:space-x-3 shrink-0">
         <button
           @click="$emit('close')"
           :disabled="isImporting"

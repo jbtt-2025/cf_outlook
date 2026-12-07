@@ -1,51 +1,51 @@
 <template>
   <div class="flex flex-col h-full bg-white dark:bg-zinc-950">
     <!-- 头部工具栏 -->
-    <div class="p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-wrap items-center justify-between gap-3">
+    <div class="p-3 sm:p-4 border-b border-zinc-200 dark:border-zinc-800 flex flex-col lg:flex-row lg:flex-wrap lg:items-center lg:justify-between gap-2.5 sm:gap-3 shrink-0">
       <div>
-        <h2 class="text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
+        <h2 class="text-sm sm:text-base font-bold text-zinc-900 dark:text-zinc-100 flex items-center gap-2">
           <span>👥</span> 账号管理
         </h2>
-        <p class="text-xs text-zinc-500 mt-0.5">
+        <p class="text-[11px] sm:text-xs text-zinc-500 mt-0.5">
           共 {{ accounts.length }} 个账号 · 默认按最新导入时间排序
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
         <!-- 一键补刷待定 / 失败 / 限流账号 -->
         <button
           @click="$emit('retry-pending')"
           :disabled="retryableCount === 0 || (runningJobs || 0) > 0"
-          class="min-w-[168px] justify-center px-2.5 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg transition disabled:opacity-40 flex items-center gap-1.5 shrink-0 font-medium tabular-nums"
+          class="sm:min-w-[168px] justify-center px-2.5 py-1.5 text-xs bg-amber-50 dark:bg-amber-950/40 hover:bg-amber-100 dark:hover:bg-amber-900/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/80 rounded-lg transition disabled:opacity-40 flex items-center gap-1.5 shrink-0 font-medium tabular-nums truncate"
           title="仅补刷待定、临时报错和限流的账号（跳过已正常与已失效账号）"
           data-testid="retry-pending-manager-btn"
         >
-          <span>🔄</span>
-          <span>{{ (runningJobs || 0) > 0 ? `同步中 (${runningJobs})...` : `补刷待定/失败 (${retryableCount})` }}</span>
+          <span class="shrink-0">🔄</span>
+          <span class="truncate">{{ (runningJobs || 0) > 0 ? `同步中 (${runningJobs})...` : `补刷待定/失败 (${retryableCount})` }}</span>
         </button>
 
         <!-- 批量复制当前筛选出的邮箱 -->
         <button
           @click="copyAllFilteredEmails"
           :disabled="filteredList.length === 0"
-          class="min-w-[126px] justify-center px-2.5 py-1.5 text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5 shrink-0 tabular-nums"
+          class="sm:min-w-[126px] justify-center px-2.5 py-1.5 text-xs bg-zinc-100 dark:bg-zinc-800 hover:bg-zinc-200 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 border border-zinc-200 dark:border-zinc-700 rounded-lg transition disabled:opacity-50 flex items-center gap-1.5 shrink-0 tabular-nums truncate"
           title="一键复制当前筛选出的所有邮箱账号（换行分隔）"
         >
-          <span>📋</span>
-          <span>{{ batchCopied ? '已复制全部 ✔' : `复制邮箱 (${filteredList.length})` }}</span>
+          <span class="shrink-0">📋</span>
+          <span class="truncate">{{ batchCopied ? '已复制全部 ✔' : `复制邮箱 (${filteredList.length})` }}</span>
         </button>
 
         <input
           v-model="search"
           type="text"
           placeholder="搜索邮箱或标签..."
-          class="px-3 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-blue-500 w-36 sm:w-44"
+          class="col-span-2 sm:col-span-1 px-3 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-900 dark:text-zinc-100 focus:outline-none focus:ring-1 focus:ring-blue-500 w-full sm:w-44"
         />
 
         <!-- 排序方式选择 (默认：按导入时间最新优先) -->
         <select
           v-model="sortBy"
-          class="px-2.5 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none"
+          class="px-2.5 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none w-full sm:w-auto min-w-0"
         >
           <option value="created_desc">按导入时间 (最新优先)</option>
           <option value="created_asc">按导入时间 (最早优先)</option>
@@ -57,7 +57,7 @@
         <!-- 状态过滤 -->
         <select
           v-model="statusFilter"
-          class="px-2.5 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none"
+          class="px-2.5 py-1.5 text-xs bg-zinc-50 dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg text-zinc-800 dark:text-zinc-200 focus:outline-none w-full sm:w-auto min-w-0"
         >
           <option value="all">全部状态</option>
           <option value="active">正常</option>
@@ -68,9 +68,105 @@
       </div>
     </div>
 
-    <!-- 列表数据表格（table-fixed + 固定列宽，彻底消除同步状态变化引起的页面抖动） -->
-    <div class="flex-1 overflow-auto [scrollbar-gutter:stable]">
-      <table class="w-full min-w-[1000px] table-fixed text-left text-xs border-collapse">
+    <!-- 列表数据区：手机端卡片视图（md:hidden）+ 桌面端固定列宽表格（hidden md:table） -->
+    <div class="flex-1 min-h-0 overflow-auto [scrollbar-gutter:stable]">
+      <!-- 手机端账号卡片列表 -->
+      <div class="md:hidden divide-y divide-zinc-100 dark:divide-zinc-800/70" data-testid="mobile-account-cards">
+        <div
+          v-for="acc in paginatedList"
+          :key="`mob-${acc.id}`"
+          class="p-3 space-y-2 bg-white dark:bg-zinc-950"
+        >
+          <!-- 第 1 行：状态徽标 + 未读数 + 最后同步时间 -->
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5 min-w-0">
+              <span
+                class="inline-flex items-center justify-center gap-1 w-[82px] h-[22px] px-1.5 rounded-full text-[11px] font-medium border shrink-0"
+                :class="getStatusBadgeClass(acc.status)"
+              >
+                <span class="w-1.5 h-1.5 rounded-full shrink-0" :class="getStatusDotColor(acc.status)"></span>
+                <span class="truncate">{{ getStatusText(acc.status) }}</span>
+              </span>
+              <span
+                v-if="acc.unread_count"
+                class="text-[10px] leading-none px-1.5 py-0.5 bg-blue-100 dark:bg-blue-950 text-blue-700 dark:text-blue-300 rounded-full font-bold font-mono tabular-nums shrink-0"
+              >
+                {{ acc.unread_count }} 未读
+              </span>
+            </div>
+            <span class="text-[11px] text-zinc-400 font-mono tabular-nums shrink-0">
+              {{ formatTime(acc.last_checked_at) }}
+            </span>
+          </div>
+
+          <!-- 第 2 行：完整邮箱账号 + 失效原因 -->
+          <div class="min-w-0">
+            <div class="font-mono text-xs font-medium text-zinc-900 dark:text-zinc-100 break-all select-all">
+              {{ acc.email }}
+            </div>
+            <div v-if="acc.dead_reason" class="text-[10px] leading-4 text-rose-500 dark:text-rose-400 mt-0.5 break-words">
+              原因: {{ acc.dead_reason }}
+            </div>
+          </div>
+
+          <!-- 第 3 行：验证码 + 标签 -->
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button
+              v-if="acc.latest_code"
+              @click="copy(acc.latest_code)"
+              class="inline-flex items-center space-x-1 px-2 py-0.5 bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-900/60 rounded text-blue-700 dark:text-blue-300 font-mono text-xs font-bold tabular-nums"
+              title="点击复制验证码"
+            >
+              <span>⚡ {{ acc.latest_code }}</span>
+              <span class="text-[10px] opacity-75">📋</span>
+            </button>
+            <span
+              v-for="tag in acc.tags"
+              :key="tag"
+              class="px-1.5 py-0.5 bg-blue-50 dark:bg-blue-950/60 border border-blue-200/80 dark:border-blue-900/60 text-blue-700 dark:text-blue-300 rounded text-[10px] font-medium"
+            >
+              {{ tag }}
+            </span>
+            <button
+              @click.stop="openTagModal(acc)"
+              class="px-1.5 py-0.5 text-[10px] rounded border border-zinc-200 dark:border-zinc-700 text-zinc-500 hover:text-blue-600 dark:text-zinc-400 transition"
+            >
+              🏷️ {{ (!acc.tags || acc.tags.length === 0) ? '+ 标签' : '改标签' }}
+            </button>
+          </div>
+
+          <!-- 第 4 行：4 个均分触控操作按钮 -->
+          <div class="grid grid-cols-4 gap-1.5 pt-0.5">
+            <button
+              @click="copyEmail(acc.email)"
+              class="py-1.5 px-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] font-medium text-center transition truncate"
+            >
+              {{ copiedEmail === acc.email ? '已复制 ✔' : '复制邮箱' }}
+            </button>
+            <button
+              @click="$emit('check-one', acc.id)"
+              class="py-1.5 px-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] font-medium text-center transition"
+            >
+              同步
+            </button>
+            <button
+              @click="copy(acc.refresh_token)"
+              class="py-1.5 px-1 bg-zinc-100 hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700 text-zinc-800 dark:text-zinc-200 rounded text-[11px] font-medium text-center transition"
+            >
+              Token
+            </button>
+            <button
+              @click="$emit('delete', acc.id)"
+              class="py-1.5 px-1 bg-rose-50/70 dark:bg-rose-950/30 text-rose-600 dark:text-rose-400 hover:bg-rose-100 dark:hover:bg-rose-950/50 rounded text-[11px] font-medium text-center transition"
+            >
+              删除
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 桌面端固定列宽表格 -->
+      <table class="hidden md:table w-full min-w-[1000px] table-fixed text-left text-xs border-collapse">
         <colgroup>
           <col class="w-[102px]" />
           <col />
@@ -234,21 +330,21 @@
     <!-- 底部分页控制工具栏 (针对 10,000 级海量账号秒级分页) -->
     <div
       v-if="filteredList.length > 0"
-      class="px-4 py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 flex flex-wrap items-center justify-between gap-3 text-xs text-zinc-600 dark:text-zinc-400 select-none"
+      class="px-3 sm:px-4 py-2 sm:py-2.5 border-t border-zinc-200 dark:border-zinc-800 bg-zinc-50/80 dark:bg-zinc-900/60 flex flex-wrap items-center justify-between gap-2 sm:gap-3 text-xs text-zinc-600 dark:text-zinc-400 select-none shrink-0"
     >
       <div class="flex items-center space-x-2">
         <span>
-          共 <strong class="font-mono text-zinc-900 dark:text-zinc-100">{{ filteredList.length.toLocaleString() }}</strong> 个账号
+          共 <strong class="font-mono text-zinc-900 dark:text-zinc-100">{{ filteredList.length.toLocaleString() }}</strong> 个
         </span>
-        <span class="text-zinc-300 dark:text-zinc-700">|</span>
-        <span>
+        <span class="hidden sm:inline text-zinc-300 dark:text-zinc-700">|</span>
+        <span class="hidden sm:inline">
           第 <strong class="font-mono text-zinc-900 dark:text-zinc-100">{{ pageStart }} - {{ pageEnd }}</strong> 项
         </span>
       </div>
 
-      <div class="flex items-center space-x-3">
+      <div class="flex items-center space-x-2 sm:space-x-3">
         <!-- 每页条数选择 -->
-        <div class="flex items-center space-x-1.5">
+        <div class="hidden sm:flex items-center space-x-1.5">
           <span>每页</span>
           <select
             v-model.number="pageSize"
@@ -303,7 +399,7 @@
         </div>
 
         <!-- 页码跳转 -->
-        <div class="flex items-center space-x-1">
+        <div class="hidden sm:flex items-center space-x-1">
           <span>前往</span>
           <input
             type="number"

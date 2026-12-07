@@ -1,5 +1,7 @@
 <template>
   <div class="flex flex-col h-full bg-zinc-50/50 dark:bg-zinc-900/40 border-r border-zinc-200 dark:border-zinc-800">
+    <!-- 可滚动导航与状态区域（兼容 iPhone SE 等小屏高度，确保底部操作条不被裁切） -->
+    <div class="flex-1 min-h-0 overflow-y-auto">
     <!-- 主导航菜单项 -->
     <div class="p-3 space-y-1">
       <button
@@ -157,11 +159,10 @@
       </div>
     </div>
 
-    <!-- 弹性空白填充 -->
-    <div class="flex-1"></div>
+    </div>
 
     <!-- 底部批量运维工具条 (PLAN.md 3.1) -->
-    <div class="p-3 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5 bg-zinc-100/50 dark:bg-zinc-950/50">
+    <div class="p-3 border-t border-zinc-200 dark:border-zinc-800 space-y-1.5 bg-zinc-100/50 dark:bg-zinc-950/50 shrink-0">
       <button
         @click="$emit('open-import')"
         class="w-full flex items-center justify-center space-x-1.5 py-2 px-3 bg-blue-600 hover:bg-blue-700 text-white rounded-lg text-xs font-semibold shadow-sm transition"

@@ -1,13 +1,13 @@
 <template>
   <div
     v-if="show"
-    class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
+    class="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200"
   >
     <div
-      class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-md overflow-hidden"
+      class="bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-800 rounded-2xl shadow-2xl w-full max-w-md max-h-[92dvh] overflow-y-auto"
     >
       <!-- 头部装饰与标题 -->
-      <div class="px-6 pt-6 pb-4 border-b border-zinc-100 dark:border-zinc-800/60 bg-zinc-50/50 dark:bg-zinc-900/50">
+      <div class="px-4 sm:px-6 pt-5 sm:pt-6 pb-4 border-b border-zinc-100 dark:border-zinc-800/60 bg-zinc-50/50 dark:bg-zinc-900/50">
         <div class="flex items-center space-x-2.5">
           <span class="text-2xl">⚡</span>
           <div>
@@ -65,7 +65,7 @@
       </div>
 
       <!-- 表单主体 -->
-      <form @submit.prevent="handleSubmit" class="p-6 space-y-4">
+      <form @submit.prevent="handleSubmit" class="p-4 sm:p-6 space-y-3.5 sm:space-y-4">
         <!-- 错误提示 Banner -->
         <div
           v-if="errorMessage"

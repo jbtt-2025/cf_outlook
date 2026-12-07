@@ -1,4 +1,14 @@
+import fs from 'fs';
 import { defineConfig, devices } from '@playwright/test';
+
+const linuxChromium = ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome']
+  .find(p => fs.existsSync(p));
+
+const browserUse = process.env.PLAYWRIGHT_EXECUTABLE_PATH
+  ? { launchOptions: { executablePath: process.env.PLAYWRIGHT_EXECUTABLE_PATH, args: ['--no-sandbox'] } }
+  : linuxChromium
+    ? { launchOptions: { executablePath: linuxChromium, args: ['--no-sandbox'] } }
+    : { channel: 'chrome' as const };
 
 export default defineConfig({
   testDir: './e2e',
@@ -12,14 +22,14 @@ export default defineConfig({
   use: {
     baseURL: process.env.BASE_URL || 'http://127.0.0.1:5199',
     viewport: { width: 1280, height: 720 },
-    channel: 'chrome',
+    ...browserUse,
   },
   projects: [
     {
       name: 'chromium',
       use: {
         ...devices['Desktop Chrome'],
-        channel: 'chrome',
+        ...browserUse,
       },
     },
   ],
