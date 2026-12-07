@@ -22,7 +22,7 @@ test.describe('AccountManager & Sidebar Layout Stability During Sync', () => {
         client_id: '9e5f94bc-e8a4-4e73-b8be-63364c29d753',
         status: 'idle',
         unread_count: 0,
-        tags: '["批量01"]',
+        tags: '["OpenAI-主号批次01","AWS东京"]',
         created_at: sharedCreatedAt,
       },
       {
@@ -242,5 +242,65 @@ test.describe('AccountManager & Sidebar Layout Stability During Sync', () => {
     expect(after.retryNavY).toEqual(before.retryNavY);
     expect(after.statusCardY).toEqual(before.statusCardY);
     expect(after.hasHorizontalOverflow).toBe(false);
+
+    // 4. 断言标签列在 1280px 下有充足宽度（>= 190px）、表头与单元格严格对齐、长标签完整可见不被截断
+    const tagCheck1280 = await page.evaluate(() => {
+      const visibleThs = Array.from(document.querySelectorAll('table thead th'))
+        .filter(el => el.getBoundingClientRect().width > 0)
+        .map(el => ({ text: el.textContent?.trim(), ...el.getBoundingClientRect().toJSON() }));
+      const firstRowTds = Array.from(document.querySelectorAll('table tbody tr:first-child td'))
+        .filter(el => el.getBoundingClientRect().width > 0)
+        .map(el => el.getBoundingClientRect().toJSON());
+      const tagCell = document.querySelector('[data-testid="account-tags-cell"]');
+      const tagButtons = Array.from(tagCell?.querySelectorAll('button') || [])
+        .filter(b => b.textContent?.includes('OpenAI') || b.textContent?.includes('AWS'))
+        .map(b => ({
+          text: b.textContent?.trim(),
+          width: Math.round(b.getBoundingClientRect().width),
+          scrollWidth: b.scrollWidth,
+          clientWidth: b.clientWidth,
+        }));
+      return {
+        thCount: visibleThs.length,
+        tdCount: firstRowTds.length,
+        aligned: visibleThs.every((th, i) => Math.abs(th.x - firstRowTds[i].x) <= 1 && Math.abs(th.width - firstRowTds[i].width) <= 1),
+        tagCellWidth: tagCell ? Math.round(tagCell.getBoundingClientRect().width) : 0,
+        tagButtons,
+      };
+    });
+    expect(tagCheck1280.thCount).toBe(tagCheck1280.tdCount);
+    expect(tagCheck1280.aligned).toBe(true);
+    expect(tagCheck1280.tagCellWidth).toBeGreaterThanOrEqual(190);
+    expect(tagCheck1280.tagButtons.length).toBe(2);
+    for (const btn of tagCheck1280.tagButtons) {
+      expect(btn.width).toBeGreaterThan(40);
+      expect(btn.scrollWidth).toBeLessThanOrEqual(btn.clientWidth + 1);
+    }
+
+    // 5. 断言超宽屏 1920x1080 下标签列同步放大（>= 400px）且包含 Client ID 的全部 8 列严格对齐
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    const tagCheck1920 = await page.evaluate(() => {
+      const visibleThs = Array.from(document.querySelectorAll('table thead th'))
+        .filter(el => el.getBoundingClientRect().width > 0)
+        .map(el => el.getBoundingClientRect().toJSON());
+      const firstRowTds = Array.from(document.querySelectorAll('table tbody tr:first-child td'))
+        .filter(el => el.getBoundingClientRect().width > 0)
+        .map(el => el.getBoundingClientRect().toJSON());
+      const tagCell = document.querySelector('[data-testid="account-tags-cell"]');
+      return {
+        thCount: visibleThs.length,
+        tdCount: firstRowTds.length,
+        aligned: visibleThs.every((th, i) => Math.abs(th.x - firstRowTds[i].x) <= 1 && Math.abs(th.width - firstRowTds[i].width) <= 1),
+        tagCellWidth: tagCell ? Math.round(tagCell.getBoundingClientRect().width) : 0,
+      };
+    });
+    expect(tagCheck1920.thCount).toBe(8);
+    expect(tagCheck1920.tdCount).toBe(8);
+    expect(tagCheck1920.aligned).toBe(true);
+    expect(tagCheck1920.tagCellWidth).toBeGreaterThanOrEqual(400);
+
+    // 6. 点击标签本身即可直接打开标签编辑弹窗
+    await page.getByRole('button', { name: 'OpenAI-主号批次01' }).click();
+    await expect(page.getByText('修改账号标签注释')).toBeVisible();
   });
 });
