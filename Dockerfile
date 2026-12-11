@@ -7,7 +7,7 @@ COPY . .
 RUN npm run build
 
 # 阶段 2: 在构建宿主机架构交叉编译 Go 纯静态单一二进制文件 (参考 new-api 极简模式)
-FROM --platform=$BUILDPLATFORM golang:1.26-alpine AS backend-builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS backend-builder
 ARG TARGETOS
 ARG TARGETARCH
 ARG APP_VERSION=1.0.0

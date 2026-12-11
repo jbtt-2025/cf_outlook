@@ -8,7 +8,7 @@
 > 基于 **Go (Gin + GORM) + Vue 3 (内嵌 `embed.FS`)** 的极简一体化自托管架构，零 CGO、零外部运行依赖。
 > 开箱支持多用户权限隔离、原生防穷举图形验证码、微软 Graph `$batch` 双箱合并增量拉取、滚动 Refresh Token 自动写回，以及一键/批量已读删除与远端同步。
 
-[![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
+[![Go](https://img.shields.io/badge/Go-1.27+-00ADD8?logo=go&logoColor=white)](https://go.dev/)
 [![Gin](https://img.shields.io/badge/Gin-Web%20Framework-008ECF)](https://gin-gonic.com/)
 [![GORM](https://img.shields.io/badge/GORM-SQLite%20%7C%20MySQL%20%7C%20Postgres-336791)](https://gorm.io/)
 [![Docker](https://img.shields.io/badge/Docker-amd64%20%7C%20arm64-2496ED?logo=docker&logoColor=white)](https://github.com/jbtt-2025/cf_outlook/pkgs/container/cf_outlook)
@@ -239,7 +239,7 @@ SQL_DSN=postgres://postgres:yourpassword@127.0.0.1:5432/outlook?sslmode=disable
 
 ### 环境要求
 - **Node.js** `>= 22`（用于构建前端静态资源）
-- **Go** `>= 1.24`（`Dockerfile` 使用 `1.26`）
+- **Go** `>= 1.27.5`（`Dockerfile` 使用 `1.27`）
 
 ### 1. 从源码编译一体化单文件二进制
 
